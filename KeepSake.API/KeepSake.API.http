@@ -1,0 +1,6 @@
+@KeepSake.API_HostAddress = http://localhost:5057
+
+GET {{KeepSake.API_HostAddress}}/weatherforecast/
+Accept: application/json
+
+###
