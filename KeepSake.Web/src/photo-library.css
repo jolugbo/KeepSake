@@ -1,0 +1,44 @@
+.photo-library { display:grid; gap:16px; min-width:0; }
+.photo-uploader { display:grid; gap:12px; padding:18px; border:1px dashed var(--brand-orchid); border-radius:4px; background:var(--brand-lilac-mist); }
+.photo-uploader.is-over { border-style:solid; border-color:var(--brand-plum); }
+.photo-uploader-row { display:flex; flex-wrap:wrap; align-items:center; gap:14px; }
+.photo-uploader-row .account-muted { margin:0; }
+.account-page label.photo-pick { position:relative; display:inline-flex; align-items:center; min-height:46px; color:#fff; cursor:pointer; }
+.photo-pick.is-busy { opacity:.6; cursor:progress; }
+.photo-pick input { position:absolute; inset:0; width:100%; opacity:0; cursor:inherit; }
+.photo-pick:focus-within { outline:3px solid var(--brand-orchid); outline-offset:2px; }
+.photo-filters { display:flex; flex-wrap:wrap; gap:8px; }
+.photo-filters button { min-height:38px; padding:0 13px; border:1px solid var(--store-line); border-radius:20px; background:#fff; color:var(--store-ink); font:inherit; font-size:14px; cursor:pointer; }
+.photo-filters button[aria-pressed=true] { border-color:var(--brand-navy); background:var(--brand-navy); color:#fff; }
+.photo-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(150px,1fr)); gap:14px; margin:0; padding:0; list-style:none; }
+.photo-grid li { min-width:0; }
+.photo-open { position:relative; display:block; width:100%; padding:0; border:0; border-radius:4px; overflow:hidden; background:#eceaf0; cursor:pointer; }
+.photo-image { display:grid; place-items:center; width:100%; min-height:40px; color:var(--store-muted); font-size:13px; }
+.photo-open .photo-image { aspect-ratio:1; }
+.photo-open .photo-image img { display:block; width:100%; height:100%; aspect-ratio:1; object-fit:cover; }
+.photo-tags { position:absolute; left:6px; bottom:6px; display:flex; flex-wrap:wrap; gap:4px; }
+.photo-tag { padding:3px 8px; border-radius:12px; background:#fff; color:var(--brand-ink,#121a33); font-size:12px; font-style:normal; line-height:1.4; }
+.photo-tag.wait { background:#ffe9b8; }
+.photo-tag.done { background:#cfeedd; }
+.photo-tag.warn { background:#ffd5cc; }
+.photo-caption { display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; margin:6px 0 0; overflow:hidden; color:var(--store-muted); font-size:13px; line-height:1.4; overflow-wrap:anywhere; }
+.photo-review { display:flex; gap:6px; margin-top:6px; }
+.photo-review button { flex:1; padding:0 6px; }
+.photo-dialog { width:min(760px,calc(100vw - 24px)); max-height:calc(100dvh - 24px); padding:20px; border:0; border-radius:6px; color:var(--store-ink); overflow:auto; }
+.photo-dialog[open] { display:grid; gap:14px; }
+.photo-dialog::backdrop { background:rgba(18,26,51,.6); }
+.photo-dialog h3 { overflow-wrap:anywhere; }
+.photo-dialog .photo-image { min-height:200px; background:#eceaf0; }
+.photo-dialog .photo-image img { display:block; max-width:100%; max-height:55vh; }
+.content-intake { display:grid; gap:18px; padding-top:12px; }
+.content-intake form { display:grid; gap:10px; }
+.content-intake select { min-height:46px; padding:0 10px; border:1px solid rgba(31,42,77,.4); border-radius:3px; background:#fff; color:var(--store-ink); font:inherit; font-size:16px; max-width:100%; }
+.photo-strip { display:grid; grid-template-columns:repeat(auto-fill,minmax(110px,1fr)); gap:10px; }
+.photo-strip a { position:relative; display:block; border-radius:4px; overflow:hidden; background:#eceaf0; }
+.photo-strip .photo-image { aspect-ratio:1; }
+.photo-strip img { display:block; width:100%; height:100%; aspect-ratio:1; object-fit:cover; }
+.photographer-link { display:block; margin:6px 0 10px; font-size:14px; overflow-wrap:anywhere; user-select:all; }
+.account-page .account-note small { display:block; margin-top:8px; color:var(--store-muted); }
+.photo-studio-link { display:flex; flex-wrap:wrap; align-items:center; gap:12px; }
+.photo-studio-link .account-muted { margin:0; }
+.store-shell a.account-button { display:inline-flex; align-items:center; justify-content:center; color:var(--brand-navy); }

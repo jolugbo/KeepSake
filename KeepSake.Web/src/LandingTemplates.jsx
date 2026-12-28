@@ -1,4 +1,5 @@
 import "./landing-templates.css";
+import { getSession, homeFor } from "./session.js";
 import MotionEffects from "./MotionEffects.jsx";
 
 const image = {
@@ -13,17 +14,22 @@ function LiveStats({ stats, Counter }) {
 }
 
 function SignInLink() {
-  return <a className="alt-signin" href="/admin" data-magnetic>Admin sign in <span>↗</span></a>;
+  const session = getSession();
+  return <a className="alt-signin" href={session ? homeFor(session) : "/login"} data-magnetic>{session ? "My account" : "Sign in"} <span>↗</span></a>;
+}
+
+function TrackOrderLink() {
+  return <a className="alt-signin" href="/track">Track an order <span>↗</span></a>;
 }
 
 function AltFooter() {
-  return <footer className="alt-footer"><a href="/" className="alt-wordmark">keepsake<span>.</span></a><span>For all the days you want to keep.</span><SignInLink /></footer>;
+  return <footer className="alt-footer"><a href="/" className="alt-wordmark brand-logo-link" aria-label="DearMemory home"><img className="brand-logo" src="/brand/dearmemory-monogram-primary.svg" alt="DearMemory" /></a><span>For all the days you want to keep.</span><TrackOrderLink /><SignInLink /></footer>;
 }
 
 export function GalleryTemplate({ stats, theme, Counter }) {
   return <div className={`landing-page alt-landing gallery-template theme-${theme}`} data-motion-root>
     <MotionEffects aperture />
-    <header className="alt-header"><a href="/" className="alt-wordmark">keepsake<span>.</span></a><nav><a href="#gallery-products">The keepsakes</a><a href="#gallery-story">Our story</a><a href="#gallery-process">How it works</a></nav><SignInLink /></header>
+    <header className="alt-header"><a href="/" className="alt-wordmark brand-logo-link" aria-label="DearMemory home"><img className="brand-logo" src={theme === "dark" ? "/brand/dearmemory-logo-reversed.svg" : "/brand/dearmemory-logo-primary.svg"} alt="DearMemory" /></a><nav><a href="#gallery-products">The keepsakes</a><a href="#gallery-story">Our story</a><a href="#gallery-process">How it works</a><a href="/track">Track an order</a></nav><SignInLink /></header>
     <main>
       <section className="gallery-hero" style={{ "--gallery-image": `url("${image.hero}")` }}>
         <div className="gallery-hero-shade" />
@@ -48,7 +54,7 @@ export function GalleryTemplate({ stats, theme, Counter }) {
 export function JournalTemplate({ stats, theme, Counter }) {
   return <div className={`landing-page alt-landing journal-template theme-${theme}`} data-motion-root>
     <MotionEffects aperture />
-    <header className="alt-header journal-header"><a href="/" className="alt-wordmark">keepsake<span>.</span></a><span className="journal-edition">A KEEPSAKE FOR THE IN-BETWEEN</span><SignInLink /></header>
+    <header className="alt-header journal-header"><a href="/" className="alt-wordmark brand-logo-link" aria-label="DearMemory home"><img className="brand-logo" src={theme === "dark" ? "/brand/dearmemory-logo-reversed.svg" : "/brand/dearmemory-logo-primary.svg"} alt="DearMemory" /></a><span className="journal-edition">A KEEPSAKE FOR THE IN-BETWEEN</span><TrackOrderLink /><SignInLink /></header>
     <main>
       <section className="journal-hero alt-wrap"><div className="journal-copy"><p className="alt-kicker">THE ART OF REMEMBERING</p><h1 className="alt-hero-title"><span>Some days</span><span>stay with <em>you.</em></span></h1><p>Let’s make sure the photographs, voices and tiny details that made them yours stay with you, too.</p><div className="journal-actions"><a className="alt-button" href="/shop" data-magnetic>Explore keepsakes <span>↗</span></a><a className="journal-text-link" href="#journal-how">How it comes together ↓</a></div></div><div className="journal-hero-image"><img src={image.hero} alt="A warmly lit wedding celebration" fetchPriority="high" /><span>THE NIGHT WE’LL TALK ABOUT FOREVER</span><div className="journal-photo-inset"><img src={image.couple} alt="A couple sharing a joyful moment" /><small>the just-married glow</small></div></div></section>
       <LiveStats stats={stats} Counter={Counter} />

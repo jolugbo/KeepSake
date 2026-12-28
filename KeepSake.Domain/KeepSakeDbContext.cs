@@ -8,6 +8,8 @@ public sealed class KeepSakeDbContext(DbContextOptions<KeepSakeDbContext> option
 {
     public DbSet<Event> Events => Set<Event>();
     public DbSet<Product> Products => Set<Product>();
+    public DbSet<ProductOption> ProductOptions => Set<ProductOption>();
+    public DbSet<EmailMessage> EmailMessages => Set<EmailMessage>();
     public DbSet<PriceRule> PriceRules => Set<PriceRule>();
     public DbSet<Cart> Carts => Set<Cart>();
     public DbSet<CartItem> CartItems => Set<CartItem>();
@@ -15,6 +17,7 @@ public sealed class KeepSakeDbContext(DbContextOptions<KeepSakeDbContext> option
     public DbSet<OrderItem> OrderItems => Set<OrderItem>();
     public DbSet<Payment> Payments => Set<Payment>();
     public DbSet<Photo> Photos => Set<Photo>();
+    public DbSet<PhotographerInvite> PhotographerInvites => Set<PhotographerInvite>();
     public DbSet<Proof> Proofs => Set<Proof>();
     public DbSet<PrintFile> PrintFiles => Set<PrintFile>();
     public DbSet<TravelBook> TravelBooks => Set<TravelBook>();
@@ -26,6 +29,7 @@ public sealed class KeepSakeDbContext(DbContextOptions<KeepSakeDbContext> option
         base.OnModelCreating(builder);
         builder.Entity<Event>().HasIndex(x => x.GuestCode).IsUnique();
         builder.Entity<Event>().Property(x => x.Name).HasMaxLength(200);
+        builder.Entity<Event>().Property(x => x.GuestDiscountPercent).HasPrecision(5, 2);
         builder.Entity<Order>().HasIndex(x => x.OrderNumber).IsUnique();
         builder.Entity<Order>().HasIndex(x => x.TrackingTokenHash).IsUnique();
         builder.Entity<Order>().Property(x => x.TotalAmount).HasPrecision(18, 2);
@@ -33,6 +37,23 @@ public sealed class KeepSakeDbContext(DbContextOptions<KeepSakeDbContext> option
         builder.Entity<Order>().Property(x => x.DepositAmount).HasPrecision(18, 2);
         builder.Entity<Order>().Property(x => x.BalanceAmount).HasPrecision(18, 2);
         builder.Entity<Product>().Property(x => x.BasePrice).HasPrecision(18, 2);
+        builder.Entity<Product>().Property(x => x.KindName).HasMaxLength(80);
+        builder.Entity<Product>().Property(x => x.Specification).HasMaxLength(300);
+        builder.Entity<Product>().Property(x => x.ImageUrl).HasMaxLength(500);
+        builder.Entity<Product>().Property(x => x.MinimumQuantity).HasDefaultValue(1);
+        builder.Entity<Product>().Property(x => x.MaximumQuantity).HasDefaultValue(100);
+        builder.Entity<Product>().HasMany(x => x.Options).WithOne().HasForeignKey(x => x.ProductId).OnDelete(DeleteBehavior.Cascade);
+        builder.Entity<ProductOption>().HasIndex(x => new { x.ProductId, x.Key }).IsUnique();
+        builder.Entity<ProductOption>().Property(x => x.Key).HasMaxLength(40);
+        builder.Entity<ProductOption>().Property(x => x.Name).HasMaxLength(100);
+        builder.Entity<ProductOption>().Property(x => x.RegularPrice).HasPrecision(18, 2);
+        builder.Entity<ProductOption>().Property(x => x.LaunchPrice).HasPrecision(18, 2);
+        builder.Entity<EmailMessage>().HasIndex(x => new { x.Status, x.NextAttemptAt });
+        builder.Entity<EmailMessage>().HasIndex(x => x.CreatedAt);
+        builder.Entity<EmailMessage>().Property(x => x.Kind).HasMaxLength(60);
+        builder.Entity<EmailMessage>().Property(x => x.Recipient).HasMaxLength(254);
+        builder.Entity<EmailMessage>().Property(x => x.Subject).HasMaxLength(300);
+        builder.Entity<Order>().HasIndex(x => x.DesignerId);
         builder.Entity<PriceRule>().Property(x => x.PriceAdjustment).HasPrecision(18, 2);
         builder.Entity<Payment>().Property(x => x.Amount).HasPrecision(18, 2);
         builder.Entity<Payment>().HasIndex(x => x.Reference);
@@ -46,9 +67,21 @@ public sealed class KeepSakeDbContext(DbContextOptions<KeepSakeDbContext> option
         builder.Entity<SiteSetting>().HasKey(x => x.Key);
         builder.Entity<SiteSetting>().Property(x => x.Key).HasMaxLength(100);
         builder.Entity<SiteSetting>().Property(x => x.Value).HasMaxLength(100);
+        builder.Entity<TravelBook>().HasIndex(x => x.OrderId).IsUnique();
+        builder.Entity<TravelBookPage>().HasIndex(x => new { x.TravelBookId, x.PageNumber }).IsUnique();
 
         builder.Entity<Event>().HasMany(x => x.Orders).WithOne(x => x.Event).HasForeignKey(x => x.EventId).OnDelete(DeleteBehavior.SetNull);
         builder.Entity<Photo>().HasOne<Event>().WithMany(x => x.Photos).HasForeignKey(x => x.EventId).OnDelete(DeleteBehavior.Cascade);
+        builder.Entity<Photo>().HasOne<Order>().WithMany().HasForeignKey(x => x.OrderId).OnDelete(DeleteBehavior.Cascade);
+        builder.Entity<Photo>().Property(x => x.PhotographerName).HasMaxLength(100);
+        builder.Entity<Photo>().HasIndex(x => x.PhotographerInviteId);
+        builder.Entity<PhotographerInvite>().HasIndex(x => x.TokenHash).IsUnique();
+        builder.Entity<PhotographerInvite>().Property(x => x.TokenHash).HasMaxLength(64);
+        builder.Entity<PhotographerInvite>().Property(x => x.PhotographerName).HasMaxLength(100);
+        builder.Entity<PhotographerInvite>().Property(x => x.Email).HasMaxLength(254);
+        builder.Entity<PhotographerInvite>().HasOne<Event>().WithMany().HasForeignKey(x => x.EventId).OnDelete(DeleteBehavior.Cascade);
+        builder.Entity<PhotographerInvite>().HasOne<Order>().WithMany().HasForeignKey(x => x.OrderId).OnDelete(DeleteBehavior.Cascade);
+        builder.Entity<Photo>().Property(x => x.EditNote).HasMaxLength(1000);
         builder.Entity<CartItem>().HasOne<Cart>().WithMany(x => x.Items).HasForeignKey(x => x.CartId).OnDelete(DeleteBehavior.Cascade);
     }
 }

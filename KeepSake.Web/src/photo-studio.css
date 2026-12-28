@@ -1,0 +1,55 @@
+.studio { --line:#d9d6e0; display:grid; grid-template-columns:172px minmax(0,1fr) 300px; height:100dvh; background:#e9e7ee; color:var(--brand-ink,#121a33); font:15px/1.5 "Fira Sans",sans-serif; }
+.studio * { box-sizing:border-box; }
+.studio button,.studio select { min-height:38px; padding:0 12px; border:1px solid #a9a5b8; border-radius:4px; background:#fff; color:inherit; font:inherit; font-size:14px; cursor:pointer; }
+.studio button:hover:not(:disabled) { background:var(--brand-lilac-mist,#f4eef3); }
+.studio button:disabled { opacity:.45; cursor:not-allowed; }
+.studio button.primary,.studio button[aria-pressed=true] { border-color:var(--brand-navy,#1f2a4d); background:var(--brand-navy,#1f2a4d); color:#fff; }
+.studio :is(button,select,input,summary,a):focus-visible { outline:3px solid var(--brand-orchid,#c894bc); outline-offset:1px; }
+.studio-rail { padding:16px 12px; background:#fff; border-right:1px solid var(--line); overflow-y:auto; }
+.studio-rail>a { color:var(--brand-plum,#8a3f7a); }
+.studio-rail h1 { margin:14px 0 4px; font-size:20px; line-height:1.2; overflow-wrap:anywhere; }
+.studio-rail p { margin:0 0 14px; color:#5b6378; font-size:13px; overflow-wrap:anywhere; }
+.studio-rail ul { display:grid; gap:10px; margin:0; padding:0; list-style:none; }
+.studio-rail li button { position:relative; display:block; width:100%; padding:0; border:2px solid transparent; overflow:hidden; background:#eceaf0; }
+.studio-rail li button[aria-current=true] { border-color:var(--brand-plum,#8a3f7a); }
+.studio-rail .photo-image,.studio-rail img { display:block; width:100%; aspect-ratio:4/3; object-fit:cover; }
+.studio-message { grid-column:2/-1; place-self:center; padding:24px; }
+.studio-main { display:flex; flex-direction:column; min-width:0; min-height:0; }
+.studio-bar { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px 18px; padding:10px 16px; background:#fff; border-bottom:1px solid var(--line); }
+.studio-bar>div:first-child { display:grid; min-width:0; overflow-wrap:anywhere; }
+.studio-bar small { color:#5b6378; font-size:13px; }
+.studio-actions,.studio-buttons { display:flex; flex-wrap:wrap; gap:6px; }
+.studio-note { margin:0; padding:9px 16px; border-bottom:1px solid var(--line); background:#fff7e0; overflow-wrap:anywhere; }
+.studio-note[role=status] { background:var(--brand-lilac-mist,#f4eef3); }
+.studio-note.error { background:#ffe1da; }
+.studio-stage { position:relative; flex:1; display:grid; min-height:0; overflow:auto; }
+.studio-canvas { margin:auto; padding:24px; }
+.studio-canvas .canvas-container { box-shadow:0 2px 14px rgba(18,26,51,.25); }
+.studio-original { position:absolute; inset:0; display:grid; place-items:center; padding:24px; background:#e9e7ee; }
+.studio-original img { max-width:100%; max-height:100%; min-height:0; object-fit:contain; }
+.studio-tools { background:#fff; border-left:1px solid var(--line); overflow-y:auto; }
+.studio-tools fieldset { margin:0; padding:0 16px 20px; border:0; min-width:0; }
+.studio-panel { border-bottom:1px solid var(--line); }
+.studio-panel summary { padding:14px 0; font-weight:600; cursor:pointer; }
+.studio-panel>div { display:grid; gap:12px; padding-bottom:18px; }
+.studio-panel p { margin:0; color:#5b6378; font-size:13px; }
+.studio-panel label { display:grid; gap:4px; font-size:14px; }
+.studio-panel label.studio-colour { grid-template-columns:1fr auto; align-items:center; }
+.studio-colour input { width:52px; height:34px; padding:2px; border:1px solid #a9a5b8; border-radius:4px; background:#fff; }
+.studio-slider span { display:flex; justify-content:space-between; }
+.studio-slider output { color:#5b6378; font-variant-numeric:tabular-nums; }
+.studio-slider input { width:100%; accent-color:var(--brand-plum,#8a3f7a); }
+.studio-selected { display:grid; gap:12px; padding:12px; background:var(--brand-lilac-mist,#f4eef3); border-radius:4px; }
+.studio-selected h3 { margin:0; font-size:15px; }
+.studio-warning { margin:14px 0 0; padding:10px 12px; border-radius:4px; background:#ffe1da; font-size:13px; }
+.studio-restart { width:100%; margin-top:16px; }
+@media(max-width:1000px) {
+  .studio { display:block; height:auto; min-height:100dvh; }
+  .studio-main { display:contents; }
+  .studio-rail { border-right:0; }
+  .studio-rail ul { display:flex; overflow-x:auto; }
+  .studio-rail li { flex:0 0 110px; }
+  /* Keeps the photo in view while the tools below it scroll. */
+  .studio-stage { position:sticky; top:0; z-index:2; height:46dvh; background:#e9e7ee; border-bottom:1px solid var(--line); }
+  .studio-tools { border-left:0; }
+}

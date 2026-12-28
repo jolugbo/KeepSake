@@ -1,6 +1,7 @@
 using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
 using System.Text;
+using System.Threading.RateLimiting;
 using KeepSake.Domain;
 using KeepSake.API.Services;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
@@ -20,6 +21,13 @@ try
 {
     var builder = WebApplication.CreateBuilder(args);
     builder.Host.UseSerilog();
+    var photoStoragePath = builder.Configuration["PhotoStorage:Path"];
+    var defaultPhotoPath = Path.Combine(
+        builder.Environment.WebRootPath ?? Path.Combine(builder.Environment.ContentRootPath, "wwwroot"),
+        "event-photos");
+    Directory.CreateDirectory(string.IsNullOrWhiteSpace(photoStoragePath)
+        ? defaultPhotoPath
+        : Path.GetFullPath(photoStoragePath));
 
     builder.Services.AddDbContext<KeepSakeDbContext>(options =>
     {
@@ -36,7 +44,6 @@ try
         if (builder.Environment.IsDevelopment())
         {
             options.EnableDetailedErrors();
-            options.EnableSensitiveDataLogging();
         }
     });
 
@@ -50,13 +57,8 @@ try
     .AddEntityFrameworkStores<KeepSakeDbContext>()
     .AddDefaultTokenProviders();
 
-    var jwtKey = builder.Configuration["Jwt:Key"];
-    if (string.IsNullOrWhiteSpace(jwtKey))
-    {
-        if (!builder.Environment.IsDevelopment())
-            throw new InvalidOperationException("Jwt:Key must be configured outside Development.");
-        jwtKey = "KeepSake-Development-Key-Change-In-Production-2026";
-    }
+    var signingKey = JwtSigningKey.Load(builder.Configuration, builder.Environment);
+    builder.Services.AddSingleton(signingKey);
     builder.Services.AddAuthentication(options =>
     {
         options.DefaultAuthenticateScheme = JwtBearerDefaults.AuthenticationScheme;
@@ -71,7 +73,7 @@ try
             ValidateIssuerSigningKey = true,
             ValidIssuer = builder.Configuration["Jwt:Issuer"] ?? "KeepSake.Api",
             ValidAudience = builder.Configuration["Jwt:Audience"] ?? "KeepSake.Client",
-            IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwtKey)),
+            IssuerSigningKey = signingKey.Key,
             ClockSkew = TimeSpan.Zero
         };
         options.Events = new JwtBearerEvents
@@ -79,17 +81,23 @@ try
             OnTokenValidated = async context =>
             {
                 var issuedStamp = context.Principal?.FindFirst("AspNet.Identity.SecurityStamp")?.Value;
-                if (issuedStamp is null) return;
                 var userId = context.Principal?.FindFirstValue(ClaimTypes.NameIdentifier);
                 var userManager = context.HttpContext.RequestServices.GetRequiredService<UserManager<ApplicationUser>>();
                 var user = userId is null ? null : await userManager.FindByIdAsync(userId);
-                if (user is null || !string.Equals(user.SecurityStamp, issuedStamp, StringComparison.Ordinal))
+                if (issuedStamp is null || user is null || !string.Equals(user.SecurityStamp, issuedStamp, StringComparison.Ordinal))
                     context.Fail("This session has been revoked.");
             }
         };
     });
     builder.Services.AddAuthorization();
-    builder.Services.AddScoped<IEmailNotificationService, EmailNotificationService>();
+    builder.Services.AddSingleton<SmtpEmailSender>();
+    builder.Services.AddScoped<NotificationService>();
+    builder.Services.AddHostedService<EmailDispatcher>();
+    builder.Services.AddSingleton<ProofStorage>();
+    builder.Services.AddSingleton<LocalPhotoStorage>();
+    builder.Services.AddSingleton<PrivatePhotoStorage>();
+    builder.Services.AddScoped<PhotoLibrary>();
+    builder.Services.AddScoped<PhotoIntake>();
     builder.Services.AddHttpClient<PaystackPaymentService>();
     builder.Services.AddControllers();
     builder.Services.AddEndpointsApiExplorer();
@@ -120,13 +128,26 @@ try
         });
     });
     builder.Services.AddHealthChecks();
+    builder.Services.AddRateLimiter(options =>
+    {
+        options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+        void PerAddress(string policy, int limit, int minutes) => options.AddPolicy(policy, httpContext =>
+            RateLimitPartition.GetFixedWindowLimiter(
+                $"{policy}:{httpContext.Connection.RemoteIpAddress}",
+                _ => new FixedWindowRateLimiterOptions { PermitLimit = limit, Window = TimeSpan.FromMinutes(minutes), QueueLimit = 0 }));
+        // Guests at a venue usually share one internet address, so these limits are per venue, not per person.
+        PerAddress("guest-photo-upload", 120, 10);
+        PerAddress("travel-book-upload", 200, 10);
+        PerAddress("photographer-upload", 1200, 10);
+        PerAddress("account", builder.Configuration.GetValue("RateLimits:AccountRequestsPer5Minutes", 20), 5);
+    });
     builder.Services.AddCors(options =>
     {
         options.AddDefaultPolicy(policy =>
         {
             var allowedOrigins = builder.Configuration
                 .GetSection("Cors:AllowedOrigins")
-                .Get<string[]>() ?? ["http://localhost:5173", "http://localhost:4200"];
+                .Get<string[]>() ?? ["http://localhost:5173", "http://localhost:4200", "http://172.18.64.1:5173"];
             policy.WithOrigins(allowedOrigins)
                 .AllowAnyMethod()
                 .AllowAnyHeader();
@@ -140,8 +161,11 @@ try
         options.SwaggerEndpoint("/swagger/v1/swagger.json", "Event Keepsakes API v1");
         options.RoutePrefix = "swagger";
     });
+    app.UseRouting();
     app.UseCors();
     app.UseHttpsRedirection();
+    app.UseStaticFiles();
+    app.UseRateLimiter();
     app.UseAuthentication();
     app.UseAuthorization();
     app.MapControllers();
@@ -150,6 +174,8 @@ try
     using (var scope = app.Services.CreateScope())
     {
         var context = scope.ServiceProvider.GetRequiredService<KeepSakeDbContext>();
+        var resetting = args.Contains(DatabaseSetup.ResetArgument);
+        if (resetting) await DatabaseSetup.ResetAsync(context, app.Environment);
         await context.Database.MigrateAsync();
         var roleManager = scope.ServiceProvider.GetRequiredService<RoleManager<IdentityRole>>();
         foreach (var role in new[] { "SuperAdmin", "Admin", "Owner", "Guest", "Designer" })
@@ -159,11 +185,18 @@ try
         if (!await context.Products.AnyAsync())
         {
             context.Products.AddRange(
-                new Product { Name = "Pre-Event Magazine", Type = ProductType.PreEventMagazine, BasePrice = 25000, Description = "Magazine produced before the event." },
-                new Product { Name = "Post-Event Magazine", Type = ProductType.PostEventMagazine, BasePrice = 30000, Description = "Magazine produced after the event." },
-                new Product { Name = "Hardcover Event Photobook", Type = ProductType.HardcoverPhotobook, BasePrice = 45000, Description = "Premium hardcover event photobook." },
-                new Product { Name = "Travel Book", Type = ProductType.TravelBook, BasePrice = 40000, Description = "Custom-designed travel keepsake." });
+                new Product { Name = "Pre-Event Magazine", Type = ProductType.PreEventMagazine, BasePrice = 4000, MinimumQuantity = 100, Description = "A4 portrait softcover magazine, stapled. Minimum order 100 copies." },
+                new Product { Name = "Post-Event Magazine", Type = ProductType.PostEventMagazine, BasePrice = 0, Description = "A4 portrait post-event magazine. Price to be confirmed." },
+                new Product { Name = "Hardcover Event Photobook", Type = ProductType.HardcoverPhotobook, BasePrice = 60000, Description = "A4 portrait hardcover event photobook. Choose 24, 36, or 48 pages." },
+                new Product { Name = "Travel Book", Type = ProductType.TravelBook, BasePrice = 60000, Description = "A4 portrait hardcover travel keepsake. Choose 24, 36, or 48 pages." });
             await context.SaveChangesAsync();
+        }
+        await ProductPricing.MoveOptionsToDatabaseAsync(context);
+        await DatabaseSetup.SeedAdminAsync(scope.ServiceProvider.GetRequiredService<UserManager<ApplicationUser>>(), app.Configuration);
+        if (resetting)
+        {
+            Log.Information("The database is ready for a fresh test. Start the API normally to use it.");
+            return;
         }
     }
 

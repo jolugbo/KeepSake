@@ -1,0 +1,64 @@
+.auth-page { min-height:66vh; display:grid; place-items:center; padding:48px 20px 80px; background:var(--brand-lilac-mist); }
+.auth-card { width:min(460px,100%); padding:clamp(24px,5vw,42px); background:#fff; border:1px solid var(--store-line); border-radius:4px; }
+.auth-card h1 { margin:0 0 12px; font-size:38px; line-height:1.1; }
+.auth-intro { margin:0 0 20px; color:var(--store-muted); font-size:15px; line-height:1.6; }
+.auth-card form,.account-profile form { display:grid; gap:16px; }
+.auth-card .store-button,.account-page .store-button { justify-content:center; font-size:15px; }
+.auth-card .store-button { width:100%; }
+.auth-card label,.account-page label { display:grid; gap:6px; font-size:14px; color:var(--store-ink); }
+.auth-card small,.account-page label small { color:var(--store-muted); font-size:13px; line-height:1.5; }
+.store-shell .auth-card input:not([type=radio]),.account-page input:not([type=checkbox]):not([type=file]),.account-page textarea { width:100%; min-height:46px; padding:10px 12px; border:1px solid rgba(31,42,77,.4); border-radius:3px; background:#fff; color:var(--store-ink); font:inherit; font-size:16px; }
+.auth-card input:focus-visible,.account-page input:focus-visible,.account-page textarea:focus-visible,.account-page button:focus-visible,.account-page summary:focus-visible { outline:3px solid var(--brand-orchid); outline-offset:1px; }
+.auth-card fieldset { display:grid; gap:10px; margin:0; padding:0; border:0; }
+.auth-card legend { padding:0 0 8px; font-size:14px; }
+.auth-card fieldset label,.account-page .account-check { display:flex; align-items:center; gap:10px; }
+.account-check input,.auth-card input[type=radio] { width:18px; height:18px; flex:none; accent-color:var(--brand-plum); }
+.auth-links { display:flex; flex-wrap:wrap; justify-content:space-between; gap:12px; margin:22px 0 0; font-size:14px; }
+.store-shell .auth-links a,.account-page .account-head a,.account-page .account-lines a,.account-page .account-link a,.proof-file a { color:var(--brand-plum); text-decoration:underline; text-underline-offset:3px; }
+.auth-success { margin:0 0 18px; padding:13px 15px; background:var(--brand-lilac-mist); color:var(--store-ink); font-size:14px; line-height:1.6; }
+.auth-card .store-alert,.account-page .store-alert { margin:0; font-size:14px; }
+
+.account-page { max-width:900px; }
+.account-head { display:flex; flex-wrap:wrap; align-items:end; justify-content:space-between; gap:16px; margin-bottom:22px; }
+.account-head h1 { margin:0; font-size:clamp(34px,5vw,48px); line-height:1.1; }
+.account-head>div:last-child { display:flex; align-items:center; gap:18px; font-size:14px; }
+.account-page .store-text-button { font-size:14px; }
+.account-banner { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:14px; margin-bottom:18px; padding:16px 18px; border:1px solid var(--brand-orchid); background:var(--brand-lilac-mist); }
+.account-banner>div { display:grid; gap:4px; flex:1 1 300px; font-size:14px; line-height:1.5; }
+.account-tabs { display:flex; gap:4px; margin:0 0 20px; overflow-x:auto; border-bottom:1px solid var(--store-line); }
+.account-tabs button { min-height:46px; padding:0 16px; border:0; border-bottom:3px solid transparent; background:none; color:var(--store-muted); font:inherit; font-size:15px; white-space:nowrap; cursor:pointer; }
+.account-tabs button.active { border-color:var(--brand-plum); color:var(--store-ink); font-weight:600; }
+.account-card { display:grid; gap:18px; margin-bottom:18px; padding:clamp(18px,3vw,28px); background:#fff; border:1px solid var(--store-line); border-radius:4px; }
+.account-card h2 { margin:0; font-size:26px; line-height:1.2; }
+.account-card h3 { margin:0; font-size:19px; }
+.account-card>.store-button { justify-self:start; }
+.account-card-head { display:flex; justify-content:space-between; align-items:start; gap:14px; }
+.account-muted { margin:4px 0 0; color:var(--store-muted); font-size:14px; line-height:1.6; }
+.account-chip { flex:none; padding:6px 11px; border-radius:20px; background:var(--brand-lilac-mist); color:var(--brand-navy); font-size:13px; }
+.account-lines { margin:0; padding:0; list-style:none; }
+.account-lines li>span { min-width:0; }
+.account-lines li { display:flex; justify-content:space-between; gap:16px; padding:11px 0; border-top:1px solid var(--store-line); font-size:15px; overflow-wrap:anywhere; }
+.account-lines strong { font-variant-numeric:tabular-nums; text-align:right; }
+.account-lines:not(.account-details) strong { white-space:nowrap; }
+.account-actions { display:flex; flex-wrap:wrap; gap:10px; }
+.account-button { min-height:44px; padding:0 16px; border:1px solid var(--brand-navy); border-radius:3px; background:#fff; color:var(--brand-navy); font:inherit; font-size:14px; cursor:pointer; }
+.account-button:hover:not(:disabled) { background:var(--brand-lilac-mist); }
+.account-button:disabled,.account-page .store-button:disabled { opacity:.5; cursor:not-allowed; }
+.account-proof { display:grid; gap:16px; padding-top:18px; border-top:1px solid var(--store-line); }
+.account-note { margin:0; padding:13px 15px; background:var(--brand-lilac-mist); font-size:15px; line-height:1.6; white-space:pre-line; overflow-wrap:anywhere; }
+.account-note strong { display:block; font-size:13px; }
+.account-page details { font-size:15px; }
+.account-page summary { padding:8px 0; cursor:pointer; }
+.account-page details>* + * { margin-top:10px; }
+.proof-file { display:grid; gap:10px; font-size:14px; }
+.proof-file iframe { width:100%; height:min(75vh,720px); border:1px solid var(--store-line); }
+.proof-file img { max-width:100%; max-height:75vh; margin:auto; object-fit:contain; background:#f4f4f6; }
+.proof-decision { display:grid; gap:14px; }
+.proof-decision .store-button { justify-self:start; }
+.account-link { display:flex; flex-wrap:wrap; align-items:center; gap:12px; font-size:14px; overflow-wrap:anywhere; }
+.account-photos { display:grid; grid-template-columns:repeat(auto-fill,minmax(170px,1fr)); gap:12px; }
+.account-photos figure { margin:0; }
+.account-photos img { display:block; width:100%; height:150px; object-fit:cover; background:#f4f4f6; }
+.account-photos figcaption { display:flex; gap:6px; margin-top:6px; }
+.account-photos .account-button { flex:1; padding:0 8px; }
+@media(max-width:600px) { .account-card-head { flex-wrap:wrap; } .account-actions>* { width:100%; } }

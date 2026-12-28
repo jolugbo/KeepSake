@@ -13,7 +13,7 @@ namespace KeepSake.API.Controllers;
 public sealed class PaymentsController(
     KeepSakeDbContext db,
     PaystackPaymentService paystack,
-    IEmailNotificationService email,
+    NotificationService notifications,
     IConfiguration configuration,
     ILogger<PaymentsController> logger) : ControllerBase
 {
@@ -132,7 +132,7 @@ public sealed class PaymentsController(
         if (string.IsNullOrWhiteSpace(reference)) return BadRequest("A payment reference is required.");
         if (!paystack.IsConfigured)
             return Problem(statusCode: StatusCodes.Status503ServiceUnavailable, title: "Payment provider is not configured.");
-        var payment = await db.Payments.Include(item => item.Order)
+        var payment = await db.Payments.Include(item => item.Order!).ThenInclude(item => item.Items)
             .FirstOrDefaultAsync(item => item.Reference == reference, cancellationToken);
         if (payment is null) return NotFound();
         try
@@ -179,7 +179,7 @@ public sealed class PaymentsController(
                 return BadRequest();
 
             var reference = refValue.GetString()!;
-            var payment = await db.Payments.Include(item => item.Order)
+            var payment = await db.Payments.Include(item => item.Order!).ThenInclude(item => item.Items)
                 .FirstOrDefaultAsync(item => item.Reference == reference, cancellationToken);
             if (payment is null) return Ok();
             try
@@ -198,9 +198,9 @@ public sealed class PaymentsController(
 
     [AllowAnonymous]
     [HttpGet("receipt/{reference}")]
-    public async Task<IActionResult> Receipt(string reference, [FromQuery] string trackingToken, CancellationToken cancellationToken)
+    public async Task<IActionResult> Receipt(string reference, [FromQuery] string? trackingToken, CancellationToken cancellationToken)
     {
-        var payment = await db.Payments.Include(item => item.Order)
+        var payment = await db.Payments.Include(item => item.Order!).ThenInclude(item => item.Items)
             .FirstOrDefaultAsync(item => item.Reference == reference && item.Status == PaymentStatus.Successful, cancellationToken);
         if (payment?.Order is null || !CanAccessOrder(payment.Order, trackingToken)) return NotFound();
         return Ok(ToReceipt(payment));
@@ -214,8 +214,10 @@ public sealed class PaymentsController(
         return string.Equals(OrdersController.HashTrackingToken(trackingToken), order.TrackingTokenHash, StringComparison.Ordinal);
     }
 
-    private async Task<object?> ApplyVerificationAsync(Payment payment, PaystackVerification verification, CancellationToken cancellationToken)
+    private async Task<PaymentReceipt?> ApplyVerificationAsync(Payment payment, PaystackVerification verification, CancellationToken cancellationToken)
     {
+        // A confirmed payment is final: later or repeated checks must not change it or send another receipt.
+        if (payment.Status == PaymentStatus.Successful) return ToReceipt(payment);
         if (!string.Equals(verification.Reference, payment.Reference, StringComparison.Ordinal) ||
             !string.Equals(verification.Currency, payment.Currency, StringComparison.OrdinalIgnoreCase) ||
             verification.Amount != checked((long)decimal.Round(payment.Amount * 100m, 0, MidpointRounding.AwayFromZero)))
@@ -233,30 +235,34 @@ public sealed class PaymentsController(
             await db.SaveChangesAsync(cancellationToken);
             return null;
         }
-        if (payment.Status == PaymentStatus.Successful) return ToReceipt(payment);
-        payment.Status = PaymentStatus.Successful;
-        payment.UpdatedAt = DateTime.UtcNow;
-        payment.ProviderPayload = JsonSerializer.Serialize(verification);
-        var order = payment.Order ?? throw new InvalidOperationException("The payment has no linked order.");
-        order.Status = payment.Purpose == PaymentPurpose.Deposit ? OrderStatus.DepositPaid : OrderStatus.Paid;
-        order.UpdatedAt = DateTime.UtcNow;
-        await db.SaveChangesAsync(cancellationToken);
-
-        var receipt = ToReceipt(payment);
-        var receiptHtml = $"<p>Hello {System.Net.WebUtility.HtmlEncode(order.CustomerName)},</p><p>Your KeepSake payment was confirmed.</p><p>Receipt: <strong>{payment.Reference}</strong><br/>Amount: {payment.Amount:N2} {System.Net.WebUtility.HtmlEncode(payment.Currency)}<br/>Order: {System.Net.WebUtility.HtmlEncode(order.OrderNumber)}<br/>Type: {payment.Purpose}</p>";
-        await email.SendAsync(order.CustomerEmail, $"KeepSake payment receipt {payment.Reference}", receiptHtml, cancellationToken);
-        return receipt;
+        // The browser return page and the Paystack webhook can arrive together. Only the one that
+        // moves the payment to Successful updates the order and sends the receipt.
+        var payload = JsonSerializer.Serialize(verification);
+        await db.Database.CreateExecutionStrategy().ExecuteAsync(async () =>
+        {
+            db.ChangeTracker.Clear();
+            await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+            var claimed = await db.Payments.Where(item => item.Id == payment.Id && item.Status != PaymentStatus.Successful)
+                .ExecuteUpdateAsync(update => update
+                    .SetProperty(item => item.Status, PaymentStatus.Successful)
+                    .SetProperty(item => item.UpdatedAt, DateTime.UtcNow)
+                    .SetProperty(item => item.ProviderPayload, payload), cancellationToken);
+            payment = await db.Payments.Include(item => item.Order!).ThenInclude(item => item.Items).FirstAsync(item => item.Id == payment.Id, cancellationToken);
+            if (claimed == 0) return;
+            var order = payment.Order ?? throw new InvalidOperationException("The payment has no linked order.");
+            if (payment.Purpose == PaymentPurpose.Deposit && order.Status == OrderStatus.PendingDeposit)
+                order.Status = OrderStatus.DepositPaid;
+            else if (payment.Purpose == PaymentPurpose.Balance &&
+                     order.Status is OrderStatus.PendingDeposit or OrderStatus.DepositPaid or OrderStatus.BalancePending)
+                order.Status = OrderStatus.Paid;
+            order.UpdatedAt = DateTime.UtcNow;
+            await notifications.PaymentReceivedAsync(order, payment, cancellationToken);
+            await db.SaveChangesAsync(cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
+        });
+        return ToReceipt(payment);
     }
 
-    private static object ToReceipt(Payment payment) => new
-    {
-        payment.Reference,
-        payment.Amount,
-        payment.Currency,
-        purpose = payment.Purpose.ToString(),
-        status = payment.Status.ToString(),
-        orderNumber = payment.Order?.OrderNumber,
-        customerName = payment.Order?.CustomerName,
-        paidAt = payment.UpdatedAt ?? payment.CreatedAt
-    };
+    private static PaymentReceipt ToReceipt(Payment payment) =>
+        PaymentReceipt.From(payment, payment.Order ?? throw new InvalidOperationException("The payment has no linked order."));
 }

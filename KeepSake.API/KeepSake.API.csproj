@@ -26,6 +26,10 @@
   </ItemGroup>
 
   <ItemGroup>
+    <EmbeddedResource Include="Assets\dearmemory-logo-email.png" LogicalName="dearmemory-logo-email.png" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\KeepSake.Domain\KeepSake.Domain.csproj" />
     <ProjectReference Include="..\KeepSake.Application\KeepSake.Application.csproj" />
   </ItemGroup>

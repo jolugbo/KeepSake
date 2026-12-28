@@ -15,14 +15,36 @@ public sealed class AdminController(
     KeepSakeDbContext db,
     UserManager<ApplicationUser> users,
     RoleManager<IdentityRole> roles,
-    IEmailNotificationService email) : ControllerBase
+    SmtpEmailSender smtp,
+    NotificationService notifications,
+    LocalPhotoStorage storage,
+    IConfiguration configuration) : ControllerBase
 {
     public sealed record RoleRequest(string Role);
+    public sealed record CreateUserRequest(string? FullName, string? Email, string? Role);
     public sealed record EventRequest(string Name, string? Description, DateTime EventDate,
-        DateTime? ContentDeadline, DateTime? ProofDeadline, EventStatus Status = EventStatus.Draft);
-    public sealed record ProductRequest(string Name, string? Description, decimal BasePrice, bool IsActive);
+        DateTime? ContentDeadline, DateTime? ProofDeadline, EventStatus Status = EventStatus.Draft,
+        decimal? GuestDiscountPercent = null, string? OwnerEmail = null);
+    public sealed record ProductOptionRequest(string? Key, string Name, int? PageCount, decimal RegularPrice, decimal? LaunchPrice);
+    public sealed record ProductRequest(
+        ProductType Type,
+        string Name,
+        string? KindName,
+        string? Description,
+        string? Specification,
+        bool IsActive,
+        int MinimumQuantity,
+        int MaximumQuantity,
+        List<ProductOptionRequest>? Options);
+    public sealed record NotificationSettingsRequest(string? BusinessEmail);
+    public sealed record TestEmailRequest(string Recipient);
     public sealed record PriceRuleRequest(string Name, string Parameter, decimal PriceAdjustment, bool IsActive);
-    public sealed record SiteSettingsRequest(string Template, string Theme);
+    public sealed record SiteSettingsRequest(
+        string Template,
+        string Theme,
+        string? LaunchStartDate = null,
+        string? LaunchEndDate = null,
+        decimal? DefaultGuestDiscountPercent = null);
 
     [HttpGet("dashboard")]
     public async Task<IActionResult> Dashboard(CancellationToken cancellationToken)
@@ -44,7 +66,7 @@ public sealed class AdminController(
             recentOrders = await db.Orders.AsNoTracking().OrderByDescending(x => x.CreatedAt).Take(6)
                 .Select(x => new { x.Id, x.OrderNumber, x.Status, x.TotalAmount, x.CreatedAt, x.CustomerId })
                 .ToListAsync(cancellationToken),
-            emailNotificationsConfigured = email.IsConfigured
+            emailNotificationsConfigured = smtp.IsConfigured
         };
         return Ok(result);
     }
@@ -57,7 +79,7 @@ public sealed class AdminController(
         [FromQuery] DateTime? to,
         CancellationToken cancellationToken)
     {
-        var query = db.Orders.AsNoTracking().Include(x => x.Items).Include(x => x.Payments).AsQueryable();
+        var query = db.Orders.AsNoTracking().AsSplitQuery().Include(x => x.Items).Include(x => x.Payments).Include(x => x.Proofs).AsQueryable();
         if (status.HasValue) query = query.Where(x => x.Status == status);
         if (from.HasValue) query = query.Where(x => x.CreatedAt >= from.Value);
         if (to.HasValue) query = query.Where(x => x.CreatedAt < to.Value.Date.AddDays(1));
@@ -92,7 +114,9 @@ public sealed class AdminController(
             order.DepositAmount,
             order.BalanceAmount,
             order.GuestOrder,
+            order.DesignerId,
             order.CreatedAt,
+            proofs = order.Proofs.OrderByDescending(proof => proof.RevisionNumber).Select(ProofsController.ToResponse),
             items = order.Items.Select(item => new
             {
                 item.Id,
@@ -130,8 +154,8 @@ public sealed class AdminController(
         var orderCounts = await db.Orders.AsNoTracking().Where(x => x.EventId.HasValue && eventIds.Contains(x.EventId.Value))
             .GroupBy(x => x.EventId!.Value).Select(x => new { EventId = x.Key, Count = x.Count() })
             .ToDictionaryAsync(x => x.EventId, x => x.Count, cancellationToken);
-        var photoCounts = await db.Photos.AsNoTracking().Where(x => eventIds.Contains(x.EventId))
-            .GroupBy(x => x.EventId).Select(x => new { EventId = x.Key, Count = x.Count() })
+        var photoCounts = await db.Photos.AsNoTracking().Where(x => x.EventId.HasValue && eventIds.Contains(x.EventId.Value))
+            .GroupBy(x => x.EventId!.Value).Select(x => new { EventId = x.Key, Count = x.Count() })
             .ToDictionaryAsync(x => x.EventId, x => x.Count, cancellationToken);
         return Ok(events.Select(item => new
         {
@@ -143,6 +167,7 @@ public sealed class AdminController(
             item.ProofDeadline,
             item.Status,
             item.OwnerId,
+            item.GuestDiscountPercent,
             ownerName = ownerLookup.TryGetValue(item.OwnerId, out var owner) ? owner.FullName : "Unknown owner",
             ownerEmail = ownerLookup.TryGetValue(item.OwnerId, out owner) ? owner.Email : null,
             item.GuestCode,
@@ -151,10 +176,60 @@ public sealed class AdminController(
         }));
     }
 
+    [HttpGet("travel-books/print-queue")]
+    public async Task<IActionResult> GetTravelBookPrintQueue(CancellationToken cancellationToken)
+    {
+        var books = await db.TravelBooks.AsNoTracking()
+            .Where(book => book.Status == TravelBookStatus.SubmittedForPrint)
+            .OrderBy(book => book.SubmittedAt)
+            .Select(book => new
+            {
+                book.Id,
+                book.OrderId,
+                book.Title,
+                book.TemplateName,
+                book.PageCount,
+                status = book.Status.ToString(),
+                book.SubmittedAt,
+                orderNumber = db.Orders.Where(order => order.Id == book.OrderId).Select(order => order.OrderNumber).FirstOrDefault(),
+                customerName = db.Orders.Where(order => order.Id == book.OrderId).Select(order => order.CustomerName).FirstOrDefault(),
+                customerEmail = db.Orders.Where(order => order.Id == book.OrderId).Select(order => order.CustomerEmail).FirstOrDefault(),
+                pageCountSaved = db.TravelBookPages.Count(page => page.TravelBookId == book.Id)
+            })
+            .ToListAsync(cancellationToken);
+        return Ok(books);
+    }
+
+    [HttpGet("travel-books/{id:guid}/print-file")]
+    public async Task<IActionResult> GetTravelBookPrintFile(Guid id, CancellationToken cancellationToken)
+    {
+        var book = await db.TravelBooks.AsNoTracking()
+            .Where(item => item.Id == id && item.Status == TravelBookStatus.SubmittedForPrint)
+            .Select(item => new
+            {
+                item.Id,
+                item.Title,
+                item.TemplateName,
+                item.PageCount,
+                pages = db.TravelBookPages.Where(page => page.TravelBookId == item.Id)
+                    .OrderBy(page => page.PageNumber)
+                    .Select(page => new { page.PageNumber, page.LayoutJson })
+            })
+            .FirstOrDefaultAsync(cancellationToken);
+        return book is null ? NotFound() : Ok(book);
+    }
+
     [HttpPost("events")]
     public async Task<IActionResult> CreateEvent(EventRequest request, CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(request.Name)) return BadRequest("Event name is required.");
+        if (request.GuestDiscountPercent is < 0 or > 99.99m) return BadRequest("Guest discount must be between 0 and 99.99 percent.");
+        var (owner, ownerError) = await FindOwnerAsync(request.OwnerEmail);
+        if (ownerError is not null) return BadRequest(ownerError);
+        var guestDiscount = request.GuestDiscountPercent ??
+            (decimal.TryParse((await db.SiteSettings.AsNoTracking().FirstOrDefaultAsync(x => x.Key == "guest.defaultDiscountPercent", cancellationToken))?.Value,
+                System.Globalization.NumberStyles.Number, System.Globalization.CultureInfo.InvariantCulture, out var configuredDiscount)
+                ? configuredDiscount : 10m);
         var item = new Event
         {
             Name = request.Name.Trim(),
@@ -163,9 +238,11 @@ public sealed class AdminController(
             ContentDeadline = request.ContentDeadline.HasValue ? AsUtc(request.ContentDeadline.Value) : null,
             ProofDeadline = request.ProofDeadline.HasValue ? AsUtc(request.ProofDeadline.Value) : null,
             Status = request.Status,
-            OwnerId = User.FindFirstValue(ClaimTypes.NameIdentifier) ?? ""
+            GuestDiscountPercent = guestDiscount,
+            OwnerId = owner?.Id ?? User.FindFirstValue(ClaimTypes.NameIdentifier) ?? ""
         };
         db.Events.Add(item);
+        if (item.Status == EventStatus.Published && owner is not null) notifications.EventPublished(item, owner);
         await db.SaveChangesAsync(cancellationToken);
         return Created($"/api/v1/admin/events/{item.Id}", item);
     }
@@ -176,15 +253,35 @@ public sealed class AdminController(
         var item = await db.Events.FindAsync([id], cancellationToken);
         if (item is null) return NotFound();
         if (string.IsNullOrWhiteSpace(request.Name)) return BadRequest("Event name is required.");
+        if (request.GuestDiscountPercent is < 0 or > 99.99m) return BadRequest("Guest discount must be between 0 and 99.99 percent.");
+        var (owner, ownerError) = await FindOwnerAsync(request.OwnerEmail);
+        if (ownerError is not null) return BadRequest(ownerError);
+        var newlyPublished = item.Status != EventStatus.Published && request.Status == EventStatus.Published;
+        var ownerChanged = owner is not null && owner.Id != item.OwnerId;
+        if (owner is not null) item.OwnerId = owner.Id;
         item.Name = request.Name.Trim();
         item.Description = request.Description?.Trim();
         item.EventDate = AsUtc(request.EventDate);
         item.ContentDeadline = request.ContentDeadline.HasValue ? AsUtc(request.ContentDeadline.Value) : null;
         item.ProofDeadline = request.ProofDeadline.HasValue ? AsUtc(request.ProofDeadline.Value) : null;
         item.Status = request.Status;
+        if (request.GuestDiscountPercent.HasValue)
+            item.GuestDiscountPercent = request.GuestDiscountPercent.Value;
         item.UpdatedAt = DateTime.UtcNow;
+        if (newlyPublished || (ownerChanged && item.Status == EventStatus.Published))
+        {
+            owner ??= await users.FindByIdAsync(item.OwnerId);
+            if (owner is not null) notifications.EventPublished(item, owner);
+        }
         await db.SaveChangesAsync(cancellationToken);
         return Ok(item);
+    }
+
+    private async Task<(ApplicationUser? Owner, string? Error)> FindOwnerAsync(string? email)
+    {
+        if (string.IsNullOrWhiteSpace(email)) return (null, null);
+        var owner = await users.FindByEmailAsync(email.Trim());
+        return owner is null ? (null, "No account uses that owner email. Ask the owner to create an account first.") : (owner, null);
     }
 
     [HttpGet("users")]
@@ -197,18 +294,65 @@ public sealed class AdminController(
             query = query.Where(x => (x.FullName ?? "").Contains(term) || (x.Email ?? "").Contains(term));
         }
         var rows = await query.OrderBy(x => x.FullName).Take(500)
-            .Select(x => new { x.Id, x.FullName, x.Email })
+            .Select(x => new { x.Id, x.FullName, x.Email, invited = x.PasswordHash == null })
             .ToListAsync(cancellationToken);
         var result = new List<object>(rows.Count);
         foreach (var user in rows)
-            result.Add(new { user.Id, user.FullName, user.Email, roles = await users.GetRolesAsync(new ApplicationUser { Id = user.Id }) });
+            result.Add(new { user.Id, user.FullName, user.Email, user.invited, roles = await users.GetRolesAsync(new ApplicationUser { Id = user.Id }) });
         return Ok(result);
     }
+
+    /// <summary>Adds a user of any type. They get an email with a link to choose their own password.</summary>
+    [HttpPost("users")]
+    public async Task<IActionResult> CreateUser(CreateUserRequest request)
+    {
+        if (!IsKnownRole(request.Role)) return BadRequest("Choose a user type.");
+        if (!User.IsInRole("SuperAdmin") && request.Role is "SuperAdmin" or "Admin") return Forbid();
+        var name = request.FullName?.Trim() ?? "";
+        var email = request.Email?.Trim() ?? "";
+        if (name.Length is 0 or > 200) return BadRequest("Enter a name of up to 200 characters.");
+        if (!ValidEmail(email, 254)) return BadRequest("Enter a valid email address.");
+        if (await users.FindByEmailAsync(email) is not null)
+            return Conflict("Someone already has an account with that email address. Find them in the list to change their role.");
+
+        var user = new ApplicationUser { FullName = name, Email = email, UserName = email };
+        var created = await users.CreateAsync(user);
+        if (!created.Succeeded) return BadRequest(string.Join(" ", created.Errors.Select(x => x.Description)));
+        var added = await users.AddToRoleAsync(user, request.Role!);
+        if (!added.Succeeded)
+        {
+            await users.DeleteAsync(user);
+            return BadRequest(string.Join(" ", added.Errors.Select(x => x.Description)));
+        }
+        await InviteAsync(user, request.Role!);
+        return Created($"/api/v1/admin/users/{user.Id}", new { user.Id, user.FullName, user.Email, invited = true, roles = new[] { request.Role } });
+    }
+
+    /// <summary>Sends a fresh link to someone who was added but has not chosen a password yet.</summary>
+    [HttpPost("users/{userId}/invitation")]
+    public async Task<IActionResult> ResendInvitation(string userId)
+    {
+        var user = await users.FindByIdAsync(userId);
+        if (user is null) return NotFound();
+        var userRoles = await users.GetRolesAsync(user);
+        if (!User.IsInRole("SuperAdmin") && userRoles.Any(role => role is "SuperAdmin" or "Admin")) return Forbid();
+        if (await users.HasPasswordAsync(user)) return Conflict("This person has already set their password.");
+        await InviteAsync(user, userRoles.FirstOrDefault() ?? "Guest");
+        return Accepted(new { user.Id });
+    }
+
+    private async Task InviteAsync(ApplicationUser user, string role)
+    {
+        notifications.Invitation(user, role, await users.GeneratePasswordResetTokenAsync(user));
+        await db.SaveChangesAsync();
+    }
+
+    private static bool IsKnownRole(string? role) => role is "SuperAdmin" or "Admin" or "Owner" or "Designer" or "Guest";
 
     [HttpPost("users/{userId}/roles")]
     public async Task<IActionResult> SetRole(string userId, RoleRequest request)
     {
-        if (request.Role is not ("SuperAdmin" or "Admin" or "Owner" or "Designer" or "Guest"))
+        if (!IsKnownRole(request.Role))
             return BadRequest("Unknown role.");
         var actorIsSuperAdmin = User.IsInRole("SuperAdmin");
         if (!actorIsSuperAdmin && (request.Role is "SuperAdmin" or "Admin"))
@@ -220,53 +364,160 @@ public sealed class AdminController(
         if (!await roles.RoleExistsAsync(request.Role)) return BadRequest("The requested role has not been configured.");
 
         var existingRoles = await users.GetRolesAsync(user);
+        if (!actorIsSuperAdmin && existingRoles.Any(role => role is "SuperAdmin" or "Admin")) return Forbid();
         var removeResult = await users.RemoveFromRolesAsync(user, existingRoles);
         if (!removeResult.Succeeded) return BadRequest(removeResult.Errors.Select(x => x.Description));
         var addResult = await users.AddToRoleAsync(user, request.Role);
         if (!addResult.Succeeded) return BadRequest(addResult.Errors.Select(x => x.Description));
+        if (!existingRoles.Contains(request.Role))
+        {
+            // Ends existing sessions, so an old login cannot keep the previous access.
+            await users.UpdateSecurityStampAsync(user);
+            // It also ends an unused invitation link, so someone who has not joined yet needs a new one.
+            if (!await users.HasPasswordAsync(user)) await InviteAsync(user, request.Role);
+            else
+            {
+                notifications.RoleChanged(user, request.Role);
+                await db.SaveChangesAsync();
+            }
+        }
         return Ok(new { userId, role = request.Role });
     }
 
-    [HttpGet("pricing")]
-    public async Task<IActionResult> GetPricing(CancellationToken cancellationToken) =>
-        Ok(await db.Products.AsNoTracking().OrderBy(x => x.Type).Select(product => new
-        {
-            product.Id,
-            product.Type,
-            product.Name,
-            product.Description,
-            product.IsActive,
-            product.BasePrice,
-            product.CreatedAt,
-            product.UpdatedAt,
-            priceRules = product.PriceRules.OrderBy(rule => rule.Name).Select(rule => new
-            {
-                rule.Id,
-                rule.ProductId,
-                rule.Name,
-                rule.Parameter,
-                rule.PriceAdjustment,
-                rule.IsActive,
-                rule.CreatedAt,
-                rule.UpdatedAt
-            }).ToList()
-        }).ToListAsync(cancellationToken));
+    [HttpGet("designers")]
+    public async Task<IActionResult> GetDesigners() =>
+        Ok((await users.GetUsersInRoleAsync("Designer")).OrderBy(user => user.FullName).Select(user => new { user.Id, user.FullName, user.Email }));
 
-    [HttpPut("pricing/{id:guid}")]
+    [HttpGet("pricing")]
+    public async Task<IActionResult> GetPricing(CancellationToken cancellationToken)
+    {
+        var products = await db.Products.AsNoTracking().Include(x => x.Options)
+            .OrderBy(x => x.Type).ThenBy(x => x.CreatedAt).ToListAsync(cancellationToken);
+        return Ok(products.Select(ToAdminProduct));
+    }
+
+    [HttpPost("products")]
+    public async Task<IActionResult> CreateProduct(ProductRequest request, CancellationToken cancellationToken)
+    {
+        if (ValidateProduct(request) is { } error) return BadRequest(error);
+        var product = new Product { Type = request.Type };
+        Apply(product, request);
+        db.Products.Add(product);
+        await db.SaveChangesAsync(cancellationToken);
+        return Created($"/api/v1/admin/products/{product.Id}", ToAdminProduct(product));
+    }
+
+    [HttpPut("products/{id:guid}")]
     public async Task<IActionResult> UpdateProduct(Guid id, ProductRequest request, CancellationToken cancellationToken)
     {
-        if (string.IsNullOrWhiteSpace(request.Name)) return BadRequest("Product name is required.");
-        if (request.BasePrice < 0) return BadRequest("Base price cannot be negative.");
-        var product = await db.Products.FindAsync([id], cancellationToken);
+        var product = await db.Products.Include(x => x.Options).FirstOrDefaultAsync(x => x.Id == id, cancellationToken);
         if (product is null) return NotFound();
-        product.Name = request.Name.Trim();
-        product.Description = request.Description?.Trim();
-        product.BasePrice = request.BasePrice;
-        product.IsActive = request.IsActive;
+        if (request.Type != product.Type) return BadRequest("The base type of an existing product cannot be changed.");
+        if (ValidateProduct(request) is { } error) return BadRequest(error);
+        Apply(product, request);
         product.UpdatedAt = DateTime.UtcNow;
         await db.SaveChangesAsync(cancellationToken);
-        return Ok(product);
+        return Ok(ToAdminProduct(product));
     }
+
+    [HttpPost("products/{id:guid}/image")]
+    [RequestSizeLimit(10 * 1024 * 1024)]
+    [Consumes("multipart/form-data")]
+    public async Task<IActionResult> UploadProductImage(Guid id, IFormFile? uploadFile, CancellationToken cancellationToken)
+    {
+        var product = await db.Products.FindAsync([id], cancellationToken);
+        if (product is null) return NotFound();
+        if (uploadFile is null || uploadFile.Length == 0) return BadRequest("Choose an image.");
+        if (uploadFile.Length > 8 * 1024 * 1024) return BadRequest("Images must be 8 MB or smaller.");
+        var extension = await UploadedFileType.DetectAsync(uploadFile, false, cancellationToken);
+        if (extension is null) return BadRequest("Upload a JPEG, PNG or WebP image.");
+        await using var content = uploadFile.OpenReadStream();
+        product.ImageUrl = await storage.SaveAsync(content, extension, cancellationToken);
+        product.UpdatedAt = DateTime.UtcNow;
+        await db.SaveChangesAsync(cancellationToken);
+        return Ok(new { product.ImageUrl });
+    }
+
+    private static string? ValidateProduct(ProductRequest request)
+    {
+        if (!Enum.IsDefined(request.Type)) return "Choose a product type.";
+        if (string.IsNullOrWhiteSpace(request.Name) || request.Name.Trim().Length > 120) return "Enter a product name of up to 120 characters.";
+        if (request.Type == ProductType.Other && string.IsNullOrWhiteSpace(request.KindName)) return "Name the new kind of keepsake, such as Event calendar.";
+        if (request.KindName?.Trim().Length > 80) return "Keep the kind of keepsake under 80 characters.";
+        if (request.Description?.Trim().Length > 2000) return "Keep the description under 2,000 characters.";
+        if (request.Specification?.Trim().Length > 300) return "Keep the specification under 300 characters.";
+        if (request.MinimumQuantity < 1 || request.MaximumQuantity < request.MinimumQuantity || request.MaximumQuantity > 10000)
+            return "The minimum quantity must be at least 1, and the maximum must be between the minimum and 10,000.";
+        var options = request.Options ?? [];
+        if (options.Count > 30) return "A product can have up to 30 price options.";
+        foreach (var option in options)
+        {
+            if (string.IsNullOrWhiteSpace(option.Name) || option.Name.Trim().Length > 100) return "Every price option needs a name of up to 100 characters.";
+            if (option.RegularPrice <= 0 || option.RegularPrice > 100_000_000) return $"Enter a price above zero for {option.Name}.";
+            if (option.LaunchPrice is { } launch && (launch <= 0 || launch >= option.RegularPrice)) return $"The launch price for {option.Name} must be above zero and below the regular price.";
+            if (option.PageCount is < 1 or > 1000) return $"Enter a valid page count for {option.Name}.";
+            if (request.Type == ProductType.TravelBook && (option.PageCount is null or < 8 or > 48 || option.PageCount % 4 != 0))
+                return "Travel Book options need a page count from 8 to 48 in multiples of four, so the editor can open them.";
+        }
+        if (options.Select(option => option.Name.Trim()).Distinct(StringComparer.OrdinalIgnoreCase).Count() != options.Count)
+            return "Give each price option a different name.";
+        return null;
+    }
+
+    private void Apply(Product product, ProductRequest request)
+    {
+        product.Name = request.Name.Trim();
+        product.KindName = Clean(request.KindName);
+        product.Description = Clean(request.Description);
+        product.Specification = Clean(request.Specification);
+        product.IsActive = request.IsActive;
+        product.MinimumQuantity = request.MinimumQuantity;
+        product.MaximumQuantity = request.MaximumQuantity;
+
+        // Keys stay the same when an option is edited, so baskets already holding it keep working.
+        var existing = product.Options.ToDictionary(option => option.Key);
+        var kept = new HashSet<string>();
+        var order = 0;
+        foreach (var requested in request.Options ?? [])
+        {
+            if (requested.Key is null || !existing.TryGetValue(requested.Key, out var option) || !kept.Add(option.Key))
+            {
+                option = new ProductOption { ProductId = product.Id, Key = Guid.NewGuid().ToString("N")[..12] };
+                product.Options.Add(option);
+                db.Entry(option).State = EntityState.Added;
+                kept.Add(option.Key);
+            }
+            option.Name = requested.Name.Trim();
+            option.PageCount = requested.PageCount;
+            option.RegularPrice = requested.RegularPrice;
+            option.LaunchPrice = requested.LaunchPrice;
+            option.SortOrder = order++;
+        }
+        foreach (var removed in product.Options.Where(option => !kept.Contains(option.Key)).ToArray()) product.Options.Remove(removed);
+        product.BasePrice = product.Options.Count == 0 ? 0 : product.Options.Min(option => option.RegularPrice);
+    }
+
+    private static string? Clean(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+
+    private static object ToAdminProduct(Product product) => new
+    {
+        product.Id,
+        product.Type,
+        product.Name,
+        product.KindName,
+        product.Description,
+        product.Specification,
+        product.ImageUrl,
+        product.IsActive,
+        product.MinimumQuantity,
+        product.MaximumQuantity,
+        product.CreatedAt,
+        product.UpdatedAt,
+        priceOptions = product.Options.OrderBy(option => option.SortOrder).Select(option => new
+        {
+            option.Key, option.Name, option.PageCount, option.RegularPrice, option.LaunchPrice
+        })
+    };
 
     [HttpPost("pricing/{productId:guid}/rules")]
     public async Task<IActionResult> AddPriceRule(Guid productId, PriceRuleRequest request, CancellationToken cancellationToken)
@@ -340,10 +591,69 @@ public sealed class AdminController(
     }
 
     [HttpGet("notifications/status")]
-    public IActionResult NotificationStatus() =>
-        Ok(new { configured = email.IsConfigured, provider = "SMTP", message = email.IsConfigured
-            ? "SMTP is configured."
-            : "Email delivery is disabled until SMTP settings are supplied." });
+    public async Task<IActionResult> NotificationStatus(CancellationToken cancellationToken)
+    {
+        var last = await db.EmailMessages.AsNoTracking().Where(x => x.Status == EmailStatus.Sent)
+            .OrderByDescending(x => x.SentAt).Select(x => x.SentAt).FirstOrDefaultAsync(cancellationToken);
+        var waiting = await db.EmailMessages.CountAsync(x => x.Status == EmailStatus.Pending, cancellationToken);
+        var failed = await db.EmailMessages.CountAsync(x => x.Status == EmailStatus.Failed, cancellationToken);
+        return Ok(new
+        {
+            configured = smtp.IsConfigured,
+            missingSettings = smtp.MissingSettings,
+            fromAddress = smtp.FromAddress,
+            businessEmail = await NotificationService.GetBusinessAddressAsync(db, smtp, cancellationToken),
+            linksArePublic = EmailTemplate.LinksArePublic(configuration["Frontend:BaseUrl"]),
+            lastSentAt = last,
+            waiting,
+            failed,
+            message = !smtp.IsConfigured ? "Emails are waiting until the mail settings are complete."
+                : failed > 0 ? $"{failed} email(s) could not be sent." : waiting > 0 ? $"{waiting} email(s) are on their way." : "All emails have been handed to the mail server."
+        });
+    }
+
+    [HttpGet("notifications")]
+    public async Task<IActionResult> GetNotifications(CancellationToken cancellationToken) =>
+        Ok(await db.EmailMessages.AsNoTracking().OrderByDescending(x => x.CreatedAt).Take(100).Select(x => new
+        {
+            x.Id, x.Kind, x.Recipient, x.Subject, status = x.Status.ToString(), x.Attempts, x.CreatedAt, x.SentAt, x.NextAttemptAt, x.LastError, x.ServerResponse
+        }).ToListAsync(cancellationToken));
+
+    [HttpPut("notifications/settings")]
+    public async Task<IActionResult> UpdateNotificationSettings(NotificationSettingsRequest request, CancellationToken cancellationToken)
+    {
+        var address = request.BusinessEmail?.Trim() ?? "";
+        if (address.Length > 0 && !ValidEmail(address, 100)) return BadRequest("Enter a valid email address of up to 100 characters.");
+        await ProductPricing.SaveSettingsAsync(db, new Dictionary<string, string> { [NotificationService.BusinessAddressKey] = address }, cancellationToken);
+        await db.SaveChangesAsync(cancellationToken);
+        return Ok(new { saved = true });
+    }
+
+    [HttpPost("notifications/test")]
+    public async Task<IActionResult> SendTestEmail(TestEmailRequest request, CancellationToken cancellationToken)
+    {
+        if (!smtp.IsConfigured) return Conflict($"Add these settings first: {string.Join(", ", smtp.MissingSettings)}.");
+        if (!ValidEmail(request.Recipient, 254)) return BadRequest("Enter a valid email address.");
+        var message = notifications.Test(request.Recipient);
+        await db.SaveChangesAsync(cancellationToken);
+        return Accepted(new { message.Id });
+    }
+
+    [HttpPost("notifications/{id:guid}/retry")]
+    public async Task<IActionResult> RetryNotification(Guid id, CancellationToken cancellationToken)
+    {
+        var message = await db.EmailMessages.FindAsync([id], cancellationToken);
+        if (message is null) return NotFound();
+        if (message.Status == EmailStatus.Sent) return Conflict("This email was already sent.");
+        message.Status = EmailStatus.Pending;
+        message.Attempts = 0;
+        message.NextAttemptAt = DateTime.UtcNow;
+        await db.SaveChangesAsync(cancellationToken);
+        return Accepted(new { message.Id });
+    }
+
+    private static bool ValidEmail(string? value, int maximum) => !string.IsNullOrWhiteSpace(value) && value.Length <= maximum &&
+        new System.ComponentModel.DataAnnotations.EmailAddressAttribute().IsValid(value.Trim()) && MimeKit.MailboxAddress.TryParse(value.Trim(), out _);
 
     [HttpGet("site-settings")]
     public async Task<IActionResult> GetSiteSettings(CancellationToken cancellationToken)
@@ -352,7 +662,14 @@ public sealed class AdminController(
         return Ok(new
         {
             template = settings.GetValueOrDefault("landing.template", "editorial"),
-            theme = settings.GetValueOrDefault("landing.theme", "light")
+            theme = settings.GetValueOrDefault("landing.theme", "light"),
+            launchStartDate = settings.GetValueOrDefault("launch.startDate", ""),
+            launchEndDate = settings.GetValueOrDefault("launch.endDate", ""),
+            defaultGuestDiscountPercent = decimal.TryParse(
+                settings.GetValueOrDefault("guest.defaultDiscountPercent"),
+                System.Globalization.NumberStyles.Number,
+                System.Globalization.CultureInfo.InvariantCulture,
+                out var defaultDiscount) ? defaultDiscount : 10m
         });
     }
 
@@ -363,32 +680,45 @@ public sealed class AdminController(
             return BadRequest("Choose a supported landing page template.");
         if (request.Theme is not ("light" or "dark" or "terracotta"))
             return BadRequest("Choose a supported landing page theme.");
+        if (request.DefaultGuestDiscountPercent is < 0 or > 99.99m)
+            return BadRequest("Default guest discount must be between 0 and 99.99 percent.");
+        if (!ValidDate(request.LaunchStartDate) || !ValidDate(request.LaunchEndDate))
+            return BadRequest("Launch dates must use YYYY-MM-DD.");
+        if (!string.IsNullOrWhiteSpace(request.LaunchStartDate) &&
+            !string.IsNullOrWhiteSpace(request.LaunchEndDate) &&
+            DateOnly.Parse(request.LaunchEndDate, System.Globalization.CultureInfo.InvariantCulture) <
+            DateOnly.Parse(request.LaunchStartDate, System.Globalization.CultureInfo.InvariantCulture))
+            return BadRequest("The launch end date must be on or after the launch start date.");
+        if (!string.IsNullOrWhiteSpace(request.LaunchStartDate) &&
+            !string.IsNullOrWhiteSpace(request.LaunchEndDate))
+        {
+            var start = DateOnly.ParseExact(request.LaunchStartDate, "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+            var end = DateOnly.ParseExact(request.LaunchEndDate, "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+            if (end != start.AddMonths(1).AddDays(-1))
+                return BadRequest("For the one-month launch offer, set the end date to the day before the start date's one-month anniversary.");
+        }
 
         var values = new Dictionary<string, string>
         {
             ["landing.template"] = request.Template,
             ["landing.theme"] = request.Theme
         };
-        var existing = await db.SiteSettings.Where(x => values.Keys.Contains(x.Key)).ToDictionaryAsync(x => x.Key, cancellationToken);
-        foreach (var (key, value) in values)
-        {
-            if (existing.TryGetValue(key, out var setting))
-            {
-                setting.Value = value;
-                setting.UpdatedAt = DateTime.UtcNow;
-            }
-            else
-            {
-                db.SiteSettings.Add(new SiteSetting { Key = key, Value = value });
-            }
-        }
+        if (request.LaunchStartDate is not null) values["launch.startDate"] = request.LaunchStartDate;
+        if (request.LaunchEndDate is not null) values["launch.endDate"] = request.LaunchEndDate;
+        if (request.DefaultGuestDiscountPercent.HasValue)
+            values["guest.defaultDiscountPercent"] = request.DefaultGuestDiscountPercent.Value.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        await ProductPricing.SaveSettingsAsync(db, values, cancellationToken);
 
         await db.SaveChangesAsync(cancellationToken);
-        return Ok(new { template = request.Template, theme = request.Theme });
+        return await GetSiteSettings(cancellationToken);
     }
 
     private static DateTime AsUtc(DateTime value) =>
         value.Kind == DateTimeKind.Utc ? value : value.Kind == DateTimeKind.Local
             ? value.ToUniversalTime()
             : DateTime.SpecifyKind(value, DateTimeKind.Utc);
+
+    private static bool ValidDate(string? value) =>
+        string.IsNullOrWhiteSpace(value) || DateOnly.TryParseExact(value, "yyyy-MM-dd",
+            System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out _);
 }

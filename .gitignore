@@ -361,3 +361,6 @@ MigrationBackup/
 
 # Fody - auto-generated XML schema
 FodyWeavers.xsd
+# KeepSake private runtime files (signing key, proofs, logs)
+KeepSake.API/App_Data/
+KeepSake.API/wwwroot/event-photos/

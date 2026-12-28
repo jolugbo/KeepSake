@@ -1,0 +1,602 @@
+@font-face {
+  font-family: "Alegreya";
+  src: url("/brand/fonts/Alegreya-Regular.ttf") format("truetype");
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Alegreya";
+  src: url("/brand/fonts/Alegreya-Bold.ttf") format("truetype");
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Fira Sans";
+  src: url("/brand/fonts/FiraSans-Regular.ttf") format("truetype");
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Fira Sans";
+  src: url("/brand/fonts/FiraSans-SemiBold.ttf") format("truetype");
+  font-style: normal;
+  font-weight: 600 700;
+  font-display: swap;
+}
+
+:root {
+  --brand-navy: #1F2A4D;
+  --brand-plum: #8A3F7A;
+  --brand-orchid: #C894BC;
+  --brand-ink: #121A33;
+  --brand-ash: #5B6378;
+  --brand-lilac-mist: #F4EEF3;
+  --paper: #fff;
+  --ink: var(--brand-ink);
+  --green: var(--brand-navy);
+  --sage: var(--brand-lilac-mist);
+  --rust: var(--brand-plum);
+  --gold: var(--brand-orchid);
+  --muted: var(--brand-ash);
+  --serif: "Alegreya", Georgia, serif;
+  color: var(--brand-ink);
+  background: #fff;
+  font-family: "Fira Sans", Arial, sans-serif;
+}
+
+html,
+body {
+  color: var(--brand-ink);
+  background: #fff;
+  font-family: "Fira Sans", Arial, sans-serif;
+}
+
+.alt-landing {
+  font-family: "Fira Sans", Arial, sans-serif;
+}
+
+.store-shell a:hover,
+.guest-event-shell a:hover,
+.admin-shell a:hover,
+.landing-page a:hover {
+  color: var(--brand-plum);
+}
+
+.guest-event-shell .guest-button,
+.guest-event-shell .guest-button:hover,
+.store-shell .store-button,
+.store-shell .store-button:hover,
+.admin-shell .admin-primary-button,
+.admin-shell .admin-primary-button:hover {
+  color: #fff;
+}
+
+.guest-product-card h3,
+.guest-event-shell h1,
+.guest-event-shell h2,
+.guest-event-shell h3,
+.alt-landing h1,
+.alt-landing h2,
+.alt-landing h3,
+.product-info h3 {
+  font-family: "Alegreya", Georgia, serif;
+}
+
+h1,
+h2,
+h3,
+h4,
+h5,
+h6,
+.store-shell h1,
+.store-shell h2,
+.store-shell h3,
+.guest-event-shell h1,
+.guest-event-shell h2,
+.guest-event-shell h3,
+.travel-editor h1,
+.travel-editor h2,
+.travel-editor h3 {
+  font-family: "Alegreya", Georgia, serif;
+}
+
+.landing-page *,
+.store-shell *,
+.admin-shell *,
+.guest-event-shell *,
+.travel-editor *,
+.alt-landing * {
+  font-family: "Fira Sans", Arial, sans-serif !important;
+}
+
+.landing-page h1,
+.landing-page h2,
+.landing-page h3,
+.landing-page h4,
+.landing-page h5,
+.landing-page h6,
+.store-shell h1,
+.store-shell h2,
+.store-shell h3,
+.store-shell h4,
+.store-shell h5,
+.store-shell h6,
+.admin-shell h1,
+.admin-shell h2,
+.admin-shell h3,
+.admin-shell h4,
+.admin-shell h5,
+.admin-shell h6,
+.guest-event-shell h1,
+.guest-event-shell h2,
+.guest-event-shell h3,
+.guest-event-shell h4,
+.guest-event-shell h5,
+.guest-event-shell h6,
+.travel-editor h1,
+.travel-editor h2,
+.travel-editor h3,
+.travel-editor h4,
+.travel-editor h5,
+.travel-editor h6 {
+  font-family: "Alegreya", Georgia, serif !important;
+}
+
+button,
+input,
+select,
+textarea {
+  font-family: "Fira Sans", Arial, sans-serif;
+}
+
+.landing-page.theme-light {
+  --page-bg: #fff;
+  --page-ink: var(--brand-ink);
+  --page-muted: var(--brand-ash);
+  --page-accent: var(--brand-navy);
+  --page-highlight: var(--brand-plum);
+  --page-panel: var(--brand-lilac-mist);
+  --page-soft: var(--brand-lilac-mist);
+  --page-line: rgba(31, 42, 77, .16);
+}
+
+.landing-page.theme-dark {
+  --page-bg: var(--brand-navy);
+  --page-ink: #fff;
+  --page-muted: var(--brand-lilac-mist);
+  --page-accent: var(--brand-orchid);
+  --page-highlight: var(--brand-orchid);
+  --page-panel: var(--brand-ink);
+  --page-soft: var(--brand-ink);
+  --page-line: rgba(244, 238, 243, .22);
+}
+
+.landing-page.theme-terracotta {
+  --page-bg: var(--brand-lilac-mist);
+  --page-ink: var(--brand-ink);
+  --page-muted: var(--brand-ash);
+  --page-accent: var(--brand-navy);
+  --page-highlight: var(--brand-plum);
+  --page-panel: #fff;
+  --page-soft: #fff;
+  --page-line: rgba(31, 42, 77, .16);
+}
+
+.store-shell {
+  --store-paper: #fff;
+  --store-ink: var(--brand-ink);
+  --store-muted: var(--brand-ash);
+  --store-green: var(--brand-navy);
+  --store-line: rgba(31, 42, 77, .16);
+  color: var(--brand-ink);
+  background: #fff;
+  font-family: "Fira Sans", Arial, sans-serif;
+}
+
+.admin-shell {
+  --admin-bg: #fff;
+  --admin-panel: #fff;
+  --admin-ink: var(--brand-ink);
+  --admin-muted: var(--brand-ash);
+  --admin-line: rgba(31, 42, 77, .16);
+  --admin-green: var(--brand-navy);
+  --admin-rust: var(--brand-plum);
+  font-family: "Fira Sans", Arial, sans-serif;
+}
+
+.guest-event-shell {
+  --guest-ink: var(--brand-ink);
+  --guest-muted: var(--brand-ash);
+  --guest-line: rgba(31, 42, 77, .16);
+  --guest-paper: #fff;
+  font-family: "Fira Sans", Arial, sans-serif;
+}
+
+.travel-editor {
+  --editor-ink: var(--brand-ink);
+  --editor-muted: var(--brand-ash);
+  --editor-line: rgba(31, 42, 77, .16);
+  --editor-paper: var(--brand-lilac-mist);
+  font-family: "Fira Sans", Arial, sans-serif;
+}
+
+.site-header,
+.store-header,
+.guest-header,
+.travel-editor-topbar {
+  background: #fff;
+}
+
+.site-header,
+.wordmark,
+.alt-wordmark,
+.store-brand,
+.guest-brand,
+.travel-editor-brand,
+.admin-brand {
+  color: var(--brand-navy);
+}
+
+.brand-logo-link,
+.brand-logo {
+  display: inline-flex;
+  align-items: center;
+}
+
+.brand-logo {
+  width: 110px;
+  height: 74px;
+  object-fit: contain;
+  object-position: left center;
+}
+
+.store-brand img,
+.guest-brand img,
+.admin-brand img,
+.travel-editor-brand img {
+  width: 110px;
+  height: 74px;
+  object-fit: contain;
+}
+
+.store-footer .brand-logo,
+.guest-footer .brand-logo {
+  width: 48px;
+  height: 48px;
+}
+
+.admin-brand {
+  padding: 0 8px;
+}
+
+.header-cta,
+.button-dark,
+.button-light,
+.alt-button,
+.store-button,
+.guest-button,
+.admin-primary-button,
+.travel-submit-button {
+  background: var(--brand-plum);
+  color: #fff;
+}
+
+.header-cta:hover,
+.button-dark:hover,
+.button-light:hover,
+.alt-button:hover,
+.store-button:hover,
+.guest-button:hover,
+.admin-primary-button:hover,
+.travel-submit-button:hover {
+  background: var(--brand-navy);
+  color: #fff;
+}
+
+.landing-page.theme-dark .button-dark,
+.landing-page.theme-dark .header-cta,
+.landing-page.theme-dark .button-light,
+.landing-page.theme-dark .alt-button {
+  background: var(--brand-plum);
+  color: #fff;
+}
+
+.landing-page.theme-dark .hero::before {
+  background: var(--brand-ink);
+}
+
+.landing-page.theme-dark .quote-section {
+  background: var(--brand-navy);
+}
+
+.main-nav a,
+.store-header nav,
+.store-footer,
+.guest-footer,
+.travel-editor-back,
+.admin-sidebar-label,
+.admin-breadcrumb,
+.admin-top-actions {
+  color: var(--brand-ash);
+}
+
+.header-signin,
+.store-breadcrumb a,
+.store-footer a:hover,
+.product-options input,
+.guest-photo-consent input,
+.travel-text-tools input[type="color"] {
+  color: var(--brand-plum);
+  accent-color: var(--brand-plum);
+}
+
+.store-kicker,
+.guest-kicker,
+.travel-editor-heading > div:first-child > p,
+.section-kicker,
+.alt-kicker {
+  color: var(--brand-plum);
+}
+
+.store-hero h1 em,
+.store-content h1 em,
+.guest-event-shell h1 em,
+.guest-event-shell h2 em,
+.wordmark-period {
+  color: var(--brand-plum);
+}
+
+.catalog-card,
+.cart-lines,
+.cart-summary,
+.checkout-form,
+.tracking-card,
+.receipt-card,
+.admin-panel,
+.guest-product-card,
+.guest-upload-form {
+  border-color: rgba(31, 42, 77, .16);
+}
+
+.catalog-section,
+.keepsakes-section,
+.live-strip,
+.admin-nav button.active,
+.checkout-consent,
+.guest-product-card,
+.travel-editor-locked,
+.travel-print-spec-banner {
+  background: var(--brand-lilac-mist);
+}
+
+.product-description,
+.product-reassurance,
+.store-muted,
+.catalog-card-copy p,
+.admin-footnote,
+.guest-pricing-note {
+  color: var(--brand-ash);
+}
+
+.travel-editor-brand {
+  display: flex;
+  align-items: center;
+}
+
+.travel-print-spec-banner {
+  display: grid;
+  gap: 6px;
+  padding: 14px 22px;
+  color: var(--brand-ink);
+  border-bottom: 1px solid rgba(31, 42, 77, .16);
+  font-size: 11px;
+}
+
+.travel-print-spec-banner strong {
+  font: 700 16px "Alegreya", Georgia, serif;
+}
+
+.travel-print-spec-banner small {
+  color: var(--brand-ash);
+  line-height: 1.55;
+}
+
+.travel-canvas-paper {
+  position: relative;
+}
+
+.travel-print-safe-guide {
+  position: absolute;
+  inset: 4px;
+  z-index: 3;
+  pointer-events: none;
+  border: 1px dashed rgba(138, 63, 122, .65);
+}
+
+.travel-print-safe-guide span {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  padding: 2px 4px;
+  color: var(--brand-plum);
+  background: rgba(255, 255, 255, .88);
+  font-size: 8px;
+}
+
+.travel-editor-heading > div:first-child > input {
+  font-family: "Alegreya", Georgia, serif !important;
+}
+
+.travel-editor .travel-submit-button,
+.travel-editor .travel-submit-button:hover {
+  background: var(--brand-plum);
+  color: #fff;
+}
+
+.page-count-select,
+.guest-page-count,
+.guest-quantity {
+  display: grid;
+  gap: 7px;
+  margin: 18px 0;
+  color: var(--brand-ash);
+  font-size: 11px;
+}
+
+.page-count-select select,
+.guest-page-count select,
+.guest-quantity input {
+  min-height: 42px;
+  padding: 9px 11px;
+  border: 1px solid rgba(31, 42, 77, .24);
+  background: #fff;
+  color: var(--brand-ink);
+}
+
+.vat-note {
+  color: var(--brand-ash);
+  font-size: 10px;
+  line-height: 1.6;
+}
+
+.product-price,
+.guest-product-price strong {
+  color: var(--brand-navy);
+}
+
+.product-detail-total {
+  border-color: rgba(31, 42, 77, .2);
+}
+
+.catalog-price-edit {
+  display: grid;
+  gap: 12px;
+  margin: 18px 0;
+  padding: 14px;
+  background: var(--brand-lilac-mist);
+}
+
+.catalog-price-edit h3 {
+  margin: 0;
+  color: var(--brand-navy);
+  font: 700 16px "Alegreya", Georgia, serif;
+}
+
+.catalog-option-edit {
+  display: grid;
+  grid-template-columns: 90px repeat(2, minmax(0, 1fr));
+  align-items: end;
+  gap: 10px;
+  padding-top: 10px;
+  border-top: 1px solid rgba(31, 42, 77, .16);
+}
+
+.catalog-option-edit > strong {
+  padding-bottom: 12px;
+  color: var(--brand-navy);
+}
+
+.catalog-option-edit label,
+.catalog-price-edit > label:not(.toggle-label) {
+  display: grid;
+  gap: 5px;
+  color: var(--brand-ash);
+  font-size: 10px;
+}
+
+.catalog-price-edit input:not([type="checkbox"]) {
+  min-height: 38px;
+  border: 1px solid rgba(31, 42, 77, .22);
+  padding: 8px;
+  background: white;
+  color: var(--brand-ink);
+}
+
+.toggle-label {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  color: var(--brand-ash);
+  font-size: 11px;
+}
+
+.brand-reference-panel,
+.launch-settings-panel {
+  padding: 20px;
+  margin-bottom: 18px;
+  background: #fff;
+}
+
+.brand-swatches {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.brand-swatches > div {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px;
+  background: var(--brand-lilac-mist);
+}
+
+.brand-swatches i {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+}
+
+.brand-swatches span {
+  display: grid;
+  gap: 3px;
+}
+
+.brand-swatches small {
+  color: var(--brand-ash);
+}
+
+.launch-settings-panel > p,
+.launch-settings-panel > small {
+  color: var(--brand-ash);
+  line-height: 1.55;
+}
+
+.launch-settings-panel .pricing-edit-row {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+@media (max-width: 760px) {
+  .brand-logo {
+    width: 92px;
+    height: 62px;
+  }
+
+  .store-brand img,
+  .guest-brand img,
+  .admin-brand img,
+  .travel-editor-brand img {
+    width: 92px;
+    height: 62px;
+  }
+
+  .catalog-option-edit {
+    grid-template-columns: 1fr;
+  }
+
+  .catalog-option-edit > strong {
+    padding-bottom: 0;
+  }
+
+  .brand-swatches,
+  .launch-settings-panel .pricing-edit-row {
+    grid-template-columns: 1fr 1fr;
+  }
+}

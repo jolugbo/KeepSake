@@ -1,3 +1,4 @@
+using KeepSake.API.Services;
 using KeepSake.Domain;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -11,82 +12,68 @@ public sealed class ProductsController(KeepSakeDbContext db) : ControllerBase
 {
     [AllowAnonymous]
     [HttpGet]
-    public async Task<IActionResult> GetAll([FromQuery] bool onlyActive = true) =>
-        Ok(await db.Products.AsNoTracking()
-            .Where(x => !onlyActive || x.IsActive)
-            .OrderBy(x => x.Type)
-            .Select(product => new
+    public async Task<IActionResult> GetAll([FromQuery] bool onlyActive = true, CancellationToken cancellationToken = default)
+    {
+        var settings = await ProductPricing.GetSettingsAsync(db, cancellationToken);
+        var includeInactive = !onlyActive && (User.IsInRole("SuperAdmin") || User.IsInRole("Admin"));
+        var products = await db.Products.AsNoTracking().Include(x => x.Options)
+            .Where(x => includeInactive || x.IsActive)
+            .OrderBy(x => x.Type).ThenBy(x => x.CreatedAt)
+            .ToListAsync(cancellationToken);
+        return Ok(products.Select(product =>
             {
-                product.Id,
-                product.Type,
-                product.Name,
-                product.Description,
-                product.IsActive,
-                product.BasePrice,
-                priceRules = product.PriceRules.Where(rule => rule.IsActive).OrderBy(rule => rule.Name).Select(rule => new
+                var options = ProductPricing.ToResponses(product, settings, DateTime.UtcNow);
+                return new
                 {
-                    rule.Id,
-                    rule.Name,
-                    rule.Parameter,
-                    rule.PriceAdjustment
-                }).ToList()
-            }).ToListAsync());
+                    product.Id,
+                    product.Type,
+                    product.Name,
+                    product.Description,
+                    product.KindName,
+                    product.Specification,
+                    product.ImageUrl,
+                    product.IsActive,
+                    basePrice = options.Count == 0 ? (decimal?)null : options.Min(option => option.CurrentPrice),
+                    priceOptions = options,
+                    product.MinimumQuantity,
+                    product.MaximumQuantity,
+                    pricePending = options.Count == 0,
+                    vatInclusive = true
+                };
+            }));
+    }
 
     [AllowAnonymous]
     [HttpGet("{id:guid}/price")]
-    public async Task<IActionResult> CalculatePrice(Guid id, [FromQuery] int quantity = 1, [FromQuery] Guid[]? priceRuleIds = null)
+    public async Task<IActionResult> CalculatePrice(
+        Guid id,
+        [FromQuery] int quantity = 1,
+        [FromQuery] Guid[]? priceRuleIds = null,
+        [FromQuery] int? pageCount = null,
+        [FromQuery] string? optionKey = null,
+        CancellationToken cancellationToken = default)
     {
-        var product = await db.Products.Include(x => x.PriceRules).FirstOrDefaultAsync(x => x.Id == id);
+        var product = await db.Products.AsNoTracking().Include(x => x.Options).FirstOrDefaultAsync(x => x.Id == id && x.IsActive, cancellationToken);
         if (product is null) return NotFound();
-        if (quantity is < 1 or > 100) return BadRequest("Quantity must be between 1 and 100.");
-        var selectedIds = priceRuleIds ?? [];
-        var selectedRules = product.PriceRules.Where(rule => rule.IsActive && selectedIds.Contains(rule.Id)).ToList();
-        if (selectedRules.Count != selectedIds.Distinct().Count()) return BadRequest("One or more selected options are unavailable.");
-        var adjustments = selectedRules.Sum(x => x.PriceAdjustment);
-        var unitPrice = product.BasePrice + adjustments;
-        if (unitPrice < 0) return BadRequest("Selected options make the product price negative.");
+        if (quantity < product.MinimumQuantity || quantity > product.MaximumQuantity)
+            return BadRequest($"Choose a quantity from {product.MinimumQuantity} to {product.MaximumQuantity}. Larger quantities need a quote.");
+        if (priceRuleIds is { Length: > 0 })
+            return BadRequest("Select a page-count price option instead.");
+        var settings = await ProductPricing.GetSettingsAsync(db, cancellationToken);
+        if (product.Options.Count == 0) return Conflict($"The price of {product.Name} is to be confirmed.");
+        var option = ProductPricing.SelectOption(product, pageCount, optionKey);
+        if (option is null) return BadRequest("Choose one of the available options.");
+        var unitPrice = ProductPricing.ToResponses(product, settings, DateTime.UtcNow)
+            .Single(current => current.Key == option.Key).CurrentPrice;
         return Ok(new
         {
             productId = id,
             quantity,
             unitPrice,
             total = unitPrice * quantity,
-            selectedOptions = selectedRules.Select(rule => new { rule.Id, rule.Name, rule.Parameter, rule.PriceAdjustment })
+            pageCount = option.PageCount,
+            option.Name,
+            vatInclusive = true
         });
-    }
-
-    [Authorize(Roles = "SuperAdmin,Admin")]
-    [HttpPost]
-    public async Task<IActionResult> Create(Product product)
-    {
-        db.Products.Add(product);
-        await db.SaveChangesAsync();
-        return CreatedAtAction(nameof(GetAll), new { }, product);
-    }
-
-    [Authorize(Roles = "SuperAdmin,Admin")]
-    [HttpPut("{id:guid}")]
-    public async Task<IActionResult> Update(Guid id, Product request)
-    {
-        var item = await db.Products.FindAsync(id);
-        if (item is null) return NotFound();
-        item.Name = request.Name;
-        item.Description = request.Description;
-        item.BasePrice = request.BasePrice;
-        item.IsActive = request.IsActive;
-        item.UpdatedAt = DateTime.UtcNow;
-        await db.SaveChangesAsync();
-        return Ok(item);
-    }
-
-    [Authorize(Roles = "SuperAdmin,Admin")]
-    [HttpPost("{id:guid}/rules")]
-    public async Task<IActionResult> AddRule(Guid id, PriceRule rule)
-    {
-        if (!await db.Products.AnyAsync(x => x.Id == id)) return NotFound();
-        rule.ProductId = id;
-        db.PriceRules.Add(rule);
-        await db.SaveChangesAsync();
-        return Ok(rule);
     }
 }

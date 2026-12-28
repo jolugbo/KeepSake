@@ -1,10 +1,17 @@
-import { useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import AdminApp from "./AdminApp.jsx";
 import { GalleryTemplate, JournalTemplate } from "./LandingTemplates.jsx";
 import MotionEffects from "./MotionEffects.jsx";
 import Storefront from "./Storefront.jsx";
+import GuestEventPage from "./GuestEventPage.jsx";
+import AccountPage from "./AccountPage.jsx";
+import PhotographerPage from "./PhotographerPage.jsx";
+import DesignerPage from "./DesignerPage.jsx";
+import { ForgotPasswordPage, LoginPage, RegisterPage, ResetPasswordPage, VerifyEmailPage } from "./AuthPages.jsx";
+import { API_BASE, getSession, homeFor } from "./session.js";
+const PhotoStudio = lazy(() => import("./PhotoStudio.jsx"));
+const TravelBookEditor = lazy(() => import("./TravelBookEditor.jsx"));
 
-const API_BASE = (import.meta.env.VITE_API_BASE_URL || "https://localhost:7034").replace(/\/$/, "");
 const photos = "https://images.unsplash.com/photo-1519741497674-611481863552?auto=format&fit=crop&w=1400&q=88";
 const couple = "https://images.unsplash.com/photo-1511285560929-80b456fea0bc?auto=format&fit=crop&w=850&q=86";
 const details = "https://images.unsplash.com/photo-1464366400600-7168b8af9bc3?auto=format&fit=crop&w=850&q=86";
@@ -93,6 +100,7 @@ function useLiveStats() {
 
 function EditorialTemplate({ stats, theme }) {
   const [menuOpen, setMenuOpen] = useState(false);
+  const session = getSession();
 
   const closeMenu = () => setMenuOpen(false);
 
@@ -100,9 +108,8 @@ function EditorialTemplate({ stats, theme }) {
     <div className={`landing-page theme-${theme}`} data-motion-root>
       <MotionEffects aperture />
       <header className="site-header">
-        <a className="wordmark" href="#top" aria-label="KeepSake home" onClick={closeMenu}>
-          <span className="brand-mark"><Icon name="sparkles" size={20} /></span>
-          <span>keepsake<span className="wordmark-period">.</span></span>
+        <a className="wordmark brand-logo-link" href="#top" aria-label="DearMemory home" onClick={closeMenu}>
+          <img className="brand-logo" src={theme === "dark" ? "/brand/dearmemory-logo-reversed.svg" : "/brand/dearmemory-logo-primary.svg"} alt="DearMemory" />
         </a>
         <button className="menu-toggle" aria-label="Toggle navigation" aria-expanded={menuOpen} onClick={() => setMenuOpen(!menuOpen)}>
           <span className={menuOpen ? "menu-lines is-open" : "menu-lines"} aria-hidden="true"><i /><i /><i /></span>
@@ -111,9 +118,10 @@ function EditorialTemplate({ stats, theme }) {
           <a href="#keepsakes" onClick={closeMenu}>The keepsakes</a>
           <a href="#how-it-works" onClick={closeMenu}>How it works</a>
           <a href="#our-story" onClick={closeMenu}>Our story</a>
+          <a href="/track" onClick={closeMenu}>Track an order</a>
         </nav>
         <div className="header-actions">
-          <a className="header-signin" href="/admin" data-magnetic>Sign in</a>
+          <a className="header-signin" href={session ? homeFor(session) : "/login"} data-magnetic>{session ? "My account" : "Sign in"}</a>
           <a className="header-cta" href="/shop" data-magnetic>Plan your keepsake <Icon name="arrow" size={17} /></a>
         </div>
       </header>
@@ -162,7 +170,7 @@ function EditorialTemplate({ stats, theme }) {
           <div className="live-stat"><strong><Counter value={stats.events} /></strong><span>beautiful events</span></div>
           <div className="live-divider" />
           <div className="live-stat"><strong><Counter value={stats.photos} /></strong><span>memories collected</span></div>
-          <p className="live-updated">{stats.connected ? "Updating every 15 seconds" : "Connect to KeepSake to see live totals"}</p>
+          <p className="live-updated">{stats.connected ? "Updating every 15 seconds" : "Connect to DearMemory to see live totals"}</p>
         </section>
 
         <section className="intro-section section-wrap">
@@ -170,7 +178,7 @@ function EditorialTemplate({ stats, theme }) {
           <div className="intro-grid">
             <h2>Some days deserve<br />more than a <em>camera roll.</em></h2>
             <div className="intro-copy">
-              <p>Your people came together. A hundred little things made the day yours. KeepSake gathers the photographs, voices and feeling—and turns them into something you can hold, give and return to.</p>
+              <p>Your people came together. A hundred little things made the day yours. DearMemory gathers the photographs, voices and feeling—and turns them into something you can hold, give and return to.</p>
               <a className="underlined-link" href="#our-story">Meet your new memory keeper <Icon name="arrow" size={17} /></a>
             </div>
           </div>
@@ -222,7 +230,7 @@ function EditorialTemplate({ stats, theme }) {
           <div className="quote-flower">✳</div>
           <p className="section-kicker">THE THING ABOUT MEMORIES</p>
           <blockquote>“The best days don’t ask to be perfect.<br />They just ask to be <em>remembered.”</em></blockquote>
-          <p className="quote-byline">A little KeepSake philosophy</p>
+          <p className="quote-byline">A little DearMemory philosophy</p>
         </section>
 
         <section className="closing-section section-wrap" id="begin">
@@ -238,10 +246,11 @@ function EditorialTemplate({ stats, theme }) {
       </main>
 
       <footer className="site-footer">
-        <a className="wordmark footer-brand" href="#top"><span className="brand-mark"><Icon name="sparkles" size={19} /></span><span>keepsake<span className="wordmark-period">.</span></span></a>
+        <a className="wordmark footer-brand brand-logo-link" href="#top" aria-label="DearMemory home"><img className="brand-logo" src="/brand/dearmemory-monogram-primary.svg" alt="DearMemory" /></a>
         <p>For all the days you want to keep.</p>
-        <a className="footer-admin-link" href="/admin">Admin sign in</a>
-        <span>© {new Date().getFullYear()} KeepSake Studio</span>
+        <a className="footer-admin-link" href="/track">Track an order</a>
+        <a className="footer-admin-link" href="/login">Sign in</a>
+        <span>© {new Date().getFullYear()} DearMemory Studio</span>
       </footer>
     </div>
   );
@@ -275,7 +284,24 @@ function LandingExperience() {
   return <EditorialTemplate stats={stats} theme={settings.theme} />;
 }
 
+const PAGES = {
+  "/login": LoginPage,
+  "/register": RegisterPage,
+  "/forgot-password": ForgotPasswordPage,
+  "/reset-password": ResetPasswordPage,
+  "/verify-email": VerifyEmailPage,
+  "/account": AccountPage,
+  "/designer": DesignerPage,
+  "/photographer-upload": PhotographerPage,
+};
+
 export default function App() {
-  if (/^\/(shop|cart|checkout|track|payment\/verify|receipt\/|product\/)/.test(window.location.pathname)) return <Storefront />;
-  return window.location.pathname.startsWith("/admin") ? <AdminApp /> : <LandingExperience />;
+  const path = window.location.pathname;
+  const Page = PAGES[path.replace(/\/$/, "")];
+  if (Page) return <Page />;
+  if (path.startsWith("/event/")) return <GuestEventPage />;
+  if (path.startsWith("/travel-books/")) return <Suspense fallback={<main className="store-message"><h1>Opening your Travel Book studio…</h1></main>}><TravelBookEditor /></Suspense>;
+  if (path.startsWith("/photo-studio/")) return <Suspense fallback={<main className="store-message"><h1>Opening the photo studio…</h1></main>}><PhotoStudio /></Suspense>;
+  if (/^\/(shop|cart|checkout|track|payment\/verify|receipt\/|product\/)/.test(path)) return <Storefront />;
+  return path.startsWith("/admin") ? <AdminApp /> : <LandingExperience />;
 }

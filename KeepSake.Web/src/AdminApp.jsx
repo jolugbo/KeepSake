@@ -1,14 +1,21 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import QRCode from "qrcode";
 import "./admin.css";
 import MotionEffects from "./MotionEffects.jsx";
+import NotificationsView from "./AdminNotifications.jsx";
+import ProductsView from "./AdminProducts.jsx";
+import ProofFile from "./ProofFile.jsx";
+import { PageTitle, date, money, titleCase } from "./AdminShared.jsx";
+import { apiRequest, clearSession, fileUrl, getSession, goToLogin, homeFor, isAdmin, signOut } from "./session.js";
 
-const API_BASE = (import.meta.env.VITE_API_BASE_URL || "https://localhost:7034").replace(/\/$/, "");
 const NAV_ITEMS = [
   ["overview", "Overview", "◫"],
   ["orders", "Orders", "▤"],
+  ["travel-books", "Print queue", "▧"],
   ["events", "Events", "✳"],
   ["users", "Users", "♙"],
-  ["pricing", "Pricing", "◈"],
+  ["pricing", "Products", "◈"],
+  ["notifications", "Emails", "✉"],
   ["reports", "Reports", "▥"],
   ["templates", "Site design", "✧"],
 ];
@@ -18,41 +25,24 @@ const LANDING_TEMPLATES = [
   { id: "journal", name: "The Memory Journal", description: "A thoughtful magazine-inspired design with quiet details and a personal feel.", image: "https://images.unsplash.com/photo-1511285560929-80b456fea0bc?auto=format&fit=crop&w=700&q=75" },
 ];
 const LANDING_THEMES = [
-  { id: "light", name: "Soft light", description: "Warm paper, sage and understated clay." },
-  { id: "dark", name: "After hours", description: "Deep charcoal, soft ivory and muted green." },
-  { id: "terracotta", name: "Terracotta & teal", description: "Sun-warmed clay balanced with calm teal." },
+  { id: "light", name: "DearMemory light", description: "White, Navy, Plum and Lilac mist." },
+  { id: "dark", name: "DearMemory navy", description: "Navy panels with Orchid highlights." },
+  { id: "terracotta", name: "DearMemory lilac", description: "Lilac mist panels with Plum actions." },
 ];
 const ORDER_STATUSES = ["PendingDeposit", "DepositPaid", "BalancePending", "Paid", "InProduction", "ReadyForPrint", "Completed", "Cancelled"];
 const EVENT_STATUSES = ["Draft", "Published", "Completed", "Cancelled"];
 const ROLES = ["Owner", "Guest", "Designer", "Admin", "SuperAdmin"];
-const money = (value) => new Intl.NumberFormat("en-NG", { style: "currency", currency: "NGN", maximumFractionDigits: 0 }).format(value || 0);
-const date = (value) => value ? new Date(value).toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" }) : "—";
-const titleCase = (value) => String(value || "").replace(/([a-z])([A-Z])/g, "$1 $2");
-
-async function request(path, { token, ...options } = {}) {
-  const response = await fetch(`${API_BASE}${path}`, {
-    ...options,
-    headers: {
-      ...(options.body ? { "Content-Type": "application/json" } : {}),
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      ...options.headers,
-    },
-  });
-  const raw = await response.text();
-  let result;
-  try { result = raw ? JSON.parse(raw) : null; } catch { result = raw; }
-  if (!response.ok) {
-    const message = typeof result === "string" ? result : result?.title || result?.message || result?.detail || (Array.isArray(result) ? result.join(", ") : `Request failed (${response.status})`);
-    throw new Error(message);
-  }
-  return result;
-}
+const ROLE_NOTES = {
+  Owner: "A customer with their own event or trip. Follows orders and approves proofs and guest photos.",
+  Guest: "A customer ordering a keepsake from someone else’s event.",
+  Designer: "Opens assigned design jobs, edits their photos and uploads proofs.",
+  Admin: "Manages orders, events, products and customers.",
+  SuperAdmin: "Everything an Admin can do, and can add or change other admins.",
+};
+const rolesFor = (isSuperAdmin) => isSuperAdmin ? ROLES : ROLES.filter((role) => !["Admin", "SuperAdmin"].includes(role));
 
 function AdminApp() {
-  const [session, setSession] = useState(() => {
-    try { return JSON.parse(sessionStorage.getItem("keepsake-admin-session") || "null"); } catch { return null; }
-  });
-  const [login, setLogin] = useState({ email: "", password: "" });
+  const [session] = useState(getSession);
   const [section, setSection] = useState("overview");
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
@@ -63,19 +53,42 @@ function AdminApp() {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [eventForm, setEventForm] = useState(null);
+  const [addingUser, setAddingUser] = useState(false);
+  const [eventTools, setEventTools] = useState(null);
   const [selectedOrder, setSelectedOrder] = useState(null);
-  const [newRuleProduct, setNewRuleProduct] = useState(null);
-  const [siteSettings, setSiteSettings] = useState({ template: "editorial", theme: "light" });
-  const [savedSiteSettings, setSavedSiteSettings] = useState({ template: "editorial", theme: "light" });
+  const [siteSettings, setSiteSettings] = useState({ template: "editorial", theme: "light", launchStartDate: "", launchEndDate: "", defaultGuestDiscountPercent: 10 });
+  const [savedSiteSettings, setSavedSiteSettings] = useState({ template: "editorial", theme: "light", launchStartDate: "", launchEndDate: "", defaultGuestDiscountPercent: 10 });
 
   const isSuperAdmin = session?.roles?.includes("SuperAdmin") ?? false;
-  const api = useCallback((path, options) => request(path, { ...options, token: session?.token }), [session?.token]);
+  const allowed = isAdmin(session);
+  const api = useCallback(async (path, options) => {
+    try { return await apiRequest(path, options); }
+    catch (requestError) {
+      if (requestError.status === 401) { clearSession(); goToLogin(); }
+      throw requestError;
+    }
+  }, []);
+  useEffect(() => {
+    if (!session) goToLogin();
+    else if (!allowed) window.location.replace(homeFor(session));
+  }, [allowed, session]);
+
+  const latestLoad = useRef(0);
+  const openSection = (id) => {
+    if (id === section) return;
+    setData(null);
+    setSearch("");
+    setStatusFilter("");
+    setSection(id);
+  };
 
   const loadSection = useCallback(async () => {
-    if (!session?.token) return;
+    if (!allowed) return;
+    // A slow answer for a section that was left must not appear in the one now open.
+    const id = ++latestLoad.current;
+    const show = (value) => { if (latestLoad.current === id) setData(value); };
     setBusy(true);
     setError("");
-    if (section === "pricing") setData(null);
     try {
       if (section === "overview") {
         const [dashboard, orders, notification] = await Promise.all([
@@ -83,24 +96,34 @@ function AdminApp() {
           api("/api/v1/admin/orders"),
           api("/api/v1/admin/notifications/status"),
         ]);
-        setData({ dashboard, orders: orders.slice(0, 7), notification });
+        show({ dashboard, orders: orders.slice(0, 7), notification });
       } else if (section === "orders") {
         const params = new URLSearchParams();
         if (search.trim()) params.set("search", search.trim());
         if (statusFilter) params.set("status", statusFilter);
-        setData(await api(`/api/v1/admin/orders?${params}`));
+        show(await api(`/api/v1/admin/orders?${params}`));
+      } else if (section === "travel-books") {
+        show(await api("/api/v1/admin/travel-books/print-queue"));
       } else if (section === "events") {
         const params = new URLSearchParams();
         if (search.trim()) params.set("search", search.trim());
-        setData(await api(`/api/v1/admin/events?${params}`));
+        show(await api(`/api/v1/admin/events?${params}`));
       } else if (section === "users") {
         const params = new URLSearchParams();
         if (search.trim()) params.set("search", search.trim());
-        setData(await api(`/api/v1/admin/users?${params}`));
+        show(await api(`/api/v1/admin/users?${params}`));
       } else if (section === "pricing") {
-        const products = await api("/api/v1/admin/pricing");
+        const [products, settings] = await Promise.all([
+          api("/api/v1/admin/pricing"),
+          api("/api/v1/admin/site-settings"),
+        ]);
         if (!Array.isArray(products)) throw new Error("The pricing service returned an unexpected response.");
-        setData(products);
+        show(products);
+        setSiteSettings(settings);
+        setSavedSiteSettings(settings);
+      } else if (section === "notifications") {
+        const [status, messages] = await Promise.all([api("/api/v1/admin/notifications/status"), api("/api/v1/admin/notifications")]);
+        show({ status, messages });
       } else if (section === "reports") {
         const params = new URLSearchParams();
         if (range.from) params.set("from", range.from);
@@ -112,60 +135,38 @@ function AdminApp() {
         setSavedSiteSettings(settings);
       }
     } catch (requestError) {
-      if (section === "pricing") setData(null);
       setError(requestError.message);
     } finally {
-      setBusy(false);
+      if (latestLoad.current === id) setBusy(false);
     }
-  }, [api, range.from, range.to, search, section, session?.token, statusFilter]);
+  }, [api, range.from, range.to, search, section, allowed, statusFilter]);
 
   useEffect(() => { loadSection(); }, [loadSection]);
+  useEffect(() => {
+    if (!allowed) return undefined;
+    let active = true;
+    api("/api/v1/admin/site-settings")
+      .then((settings) => {
+        if (active) {
+          setSiteSettings(settings);
+          setSavedSiteSettings(settings);
+        }
+      })
+      .catch(() => {});
+    return () => { active = false; };
+  }, [api, allowed]);
   useEffect(() => {
     if (!notice) return undefined;
     const id = window.setTimeout(() => setNotice(""), 4500);
     return () => window.clearTimeout(id);
   }, [notice]);
 
-  const doLogin = async (event) => {
-    event.preventDefault();
-    setBusy(true);
-    setError("");
-    try {
-      const result = await request("/api/v1/auth/login", { method: "POST", body: JSON.stringify(login) });
-      if (!result.roles?.some((role) => role === "Admin" || role === "SuperAdmin")) {
-        throw new Error("This account does not have admin access. Ask a SuperAdmin to assign an Admin role.");
-      }
-      const next = { token: result.token, roles: result.roles, email: result.email };
-      sessionStorage.setItem("keepsake-admin-session", JSON.stringify(next));
-      setSession(next);
-      setSection("overview");
-    } catch (loginError) {
-      setError(loginError.message);
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const logout = () => {
-    if (session?.token) {
-      api("/api/v1/auth/logout", { method: "POST" }).catch(() => {
-        setError("Signed out on this device. The server could not revoke the token; it remains valid until expiry.");
-      });
-    }
-    sessionStorage.removeItem("keepsake-admin-session");
-    setSession(null);
-    setData(null);
-    setSection("overview");
-    setError("");
-    setNotice("");
-  };
-
   const changeOrderStatus = async (order, status) => {
     try {
       const result = await api(`/api/v1/orders/${order.id}/status`, { method: "POST", body: JSON.stringify({ status }) });
-      setNotice(result.emailNotificationSent ? "Order updated and customer notification sent." : "Order updated. Email was not sent; check the SMTP configuration.");
+      setNotice(result.emailQueued ? "Order updated. The customer’s email is on its way." : "This order already had that status.");
       await loadSection();
-      if (selectedOrder) setSelectedOrder({ ...selectedOrder, status });
+      setSelectedOrder((current) => current?.id === order.id ? { ...current, status } : current);
     } catch (requestError) { setError(requestError.message); }
   };
 
@@ -178,7 +179,9 @@ function AdminApp() {
       eventDate: form.eventDate ? new Date(form.eventDate).toISOString() : new Date().toISOString(),
       contentDeadline: form.contentDeadline ? new Date(form.contentDeadline).toISOString() : null,
       proofDeadline: form.proofDeadline ? new Date(form.proofDeadline).toISOString() : null,
+      guestDiscountPercent: Number(form.guestDiscountPercent || 0),
       status: Number(form.status || 0),
+      ownerEmail: form.ownerEmail?.trim() || null,
     };
     try {
       await api(form.id ? `/api/v1/admin/events/${form.id}` : "/api/v1/admin/events", {
@@ -199,28 +202,17 @@ function AdminApp() {
     } catch (requestError) { setError(requestError.message); }
   };
 
-  const saveProduct = async (product, form) => {
-    try {
-      await api(`/api/v1/admin/pricing/${product.id}`, { method: "PUT", body: JSON.stringify(form) });
-      setNotice(`${form.name} saved.`);
-      await loadSection();
-    } catch (requestError) { setError(requestError.message); }
+  const addUser = async (values) => {
+    const user = await api("/api/v1/admin/users", { method: "POST", body: JSON.stringify(values) });
+    setAddingUser(false);
+    setNotice(`${user.fullName} was added. The email to set a password is on its way to ${user.email}.`);
+    await loadSection();
   };
 
-  const saveRule = async (event) => {
-    event.preventDefault();
-    const form = new FormData(event.currentTarget);
-    const payload = {
-      name: form.get("name"),
-      parameter: form.get("parameter"),
-      priceAdjustment: Number(form.get("priceAdjustment")),
-      isActive: form.get("isActive") === "on",
-    };
+  const resendInvitation = async (user) => {
     try {
-      await api(`/api/v1/admin/pricing/${newRuleProduct.id}/rules`, { method: "POST", body: JSON.stringify(payload) });
-      setNewRuleProduct(null);
-      setNotice("Pricing rule added.");
-      await loadSection();
+      await api(`/api/v1/admin/users/${encodeURIComponent(user.id)}/invitation`, { method: "POST" });
+      setNotice(`A new invitation is on its way to ${user.email}.`);
     } catch (requestError) { setError(requestError.message); }
   };
 
@@ -232,39 +224,21 @@ function AdminApp() {
       });
       setSiteSettings(settings);
       setSavedSiteSettings(settings);
-      setNotice("The live landing page design has been updated.");
+      setNotice("Brand, launch and guest-discount settings have been saved.");
     } catch (requestError) { setError(requestError.message); }
   };
 
-  if (!session) {
-    return (
-      <div className="admin-login-shell" data-motion-root>
-        <MotionEffects />
-        <a className="admin-back-link" href="/">← Back to KeepSake</a>
-        <form className="admin-login-card" onSubmit={doLogin}>
-          <div className="admin-brand"><span>✳</span> keepsake<span>.</span></div>
-          <p className="admin-eyebrow">STAFF ACCESS</p>
-          <h1>Welcome <em>back.</em></h1>
-          <p className="admin-login-copy">Sign in to manage orders, events and the details behind every keepsake.</p>
-          {error && <div className="admin-alert error">{error}</div>}
-          <label>Email address<input type="email" autoComplete="username" required value={login.email} onChange={(event) => setLogin({ ...login, email: event.target.value })} /></label>
-          <label>Password<input type="password" autoComplete="current-password" required value={login.password} onChange={(event) => setLogin({ ...login, password: event.target.value })} /></label>
-          <button className="admin-primary-button" disabled={busy}>{busy ? "Signing in…" : "Sign in to admin"} <span>→</span></button>
-          <p className="admin-login-foot">Access is limited to Admin and SuperAdmin accounts.</p>
-        </form>
-      </div>
-    );
-  }
+  if (!allowed) return null;
 
   return (
     <div className="admin-shell" data-motion-root>
       <MotionEffects />
       <aside className="admin-sidebar">
-        <a className="admin-brand" href="/"><span>✳</span> keepsake<span>.</span></a>
+        <a className="admin-brand" href="/" aria-label="DearMemory home"><img src="/brand/dearmemory-logo-primary.svg" alt="DearMemory" /></a>
         <div className="admin-sidebar-label">WORKSPACE</div>
         <nav className="admin-nav">
           {NAV_ITEMS.map(([id, label, icon]) => (
-            <button key={id} className={section === id ? "active" : ""} onClick={() => { setSection(id); setSearch(""); setStatusFilter(""); }}>
+            <button key={id} className={section === id ? "active" : ""} onClick={() => openSection(id)}>
               <span className="admin-nav-icon">{icon}</span>{label}
               {id === "orders" && data?.dashboard?.pendingOrders > 0 && <span className="nav-count">{data.dashboard.pendingOrders}</span>}
             </button>
@@ -273,37 +247,34 @@ function AdminApp() {
         <div className="admin-sidebar-bottom">
           <div className="admin-user-avatar">{session.email?.slice(0, 1).toUpperCase()}</div>
           <div className="admin-user-info"><strong>{session.email}</strong><span>{session.roles.includes("SuperAdmin") ? "Super admin" : "Administrator"}</span></div>
-          <button className="logout-button" type="button" onClick={logout} title="Sign out" aria-label="Sign out">Sign out <span aria-hidden="true">↗</span></button>
+          <button className="logout-button" type="button" onClick={signOut} title="Sign out" aria-label="Sign out">Sign out <span aria-hidden="true">↗</span></button>
         </div>
       </aside>
 
       <main className="admin-main">
         <header className="admin-topbar">
-          <div className="admin-breadcrumb"><a href="/">KeepSake</a><span>/</span><strong>{NAV_ITEMS.find((item) => item[0] === section)?.[1]}</strong></div>
+          <div className="admin-breadcrumb"><a href="/">DearMemory</a><span>/</span><strong>{NAV_ITEMS.find((item) => item[0] === section)?.[1]}</strong></div>
           <div className="admin-top-actions"><span className="admin-env-pill"><i /> Live workspace</span><a href="/" className="view-site-link">View site ↗</a></div>
         </header>
         <div className="admin-content">
           {(error || notice) && <div className={`admin-alert ${error ? "error" : "success"}`} role="status">{error || notice}<button onClick={() => { setError(""); setNotice(""); }}>×</button></div>}
           {busy && <div className="admin-loading"><span /> Loading workspace data…</div>}
-          {section === "overview" && <Overview data={data} onOrders={() => setSection("orders")} onOrder={setSelectedOrder} />}
+          {section === "overview" && <Overview data={data} onOrders={() => openSection("orders")} onEmails={() => openSection("notifications")} onOrder={setSelectedOrder} />}
           {section === "orders" && <OrdersView data={data} search={search} setSearch={setSearch} statusFilter={statusFilter} setStatusFilter={setStatusFilter} onRefresh={loadSection} onStatus={changeOrderStatus} onOrder={setSelectedOrder} />}
-          {section === "events" && <EventsView data={data} search={search} setSearch={setSearch} onCreate={() => setEventForm({ name: "", description: "", eventDate: "", contentDeadline: "", proofDeadline: "", status: "0" })} onEdit={(item) => setEventForm({ ...item, eventDate: localDateTime(item.eventDate), contentDeadline: localDateTime(item.contentDeadline), proofDeadline: localDateTime(item.proofDeadline), status: String(item.status) })} />}
-          {section === "users" && <UsersView data={data} search={search} setSearch={setSearch} isSuperAdmin={isSuperAdmin} onRole={setUserRole} />}
-          {section === "pricing" && <PricingView data={data} loading={busy} loadError={error} onSave={saveProduct} onAddRule={setNewRuleProduct} onRuleSave={async (product, rule) => {
-            try {
-              await api(`/api/v1/admin/pricing/${product.id}/rules/${rule.id}`, { method: "PUT", body: JSON.stringify(rule) });
-              setNotice("Pricing rule updated.");
-              await loadSection();
-            } catch (requestError) { setError(requestError.message); }
-          }} />}
+          {section === "travel-books" && <TravelBookPrintQueue data={data} api={api} />}
+          {section === "events" && <EventsView data={data} search={search} setSearch={setSearch} onCreate={() => setEventForm({ name: "", description: "", eventDate: "", contentDeadline: "", proofDeadline: "", guestDiscountPercent: Number(siteSettings.defaultGuestDiscountPercent ?? 10), ownerEmail: "", status: "0" })} onEdit={(item) => setEventForm({ ...item, eventDate: localDateTime(item.eventDate), contentDeadline: localDateTime(item.contentDeadline), proofDeadline: localDateTime(item.proofDeadline), guestDiscountPercent: item.guestDiscountPercent ?? 10, status: String(item.status) })} onTools={setEventTools} />}
+          {section === "users" && <UsersView data={data} search={search} setSearch={setSearch} isSuperAdmin={isSuperAdmin} onRole={setUserRole} onAdd={() => setAddingUser(true)} onResend={resendInvitation} />}
+          {section === "pricing" && <ProductsView data={data} loading={busy} loadError={error} api={api} onSaved={async (name) => { setNotice(`${name} saved.`); await loadSection(); }} settings={siteSettings} setSettings={setSiteSettings} saved={savedSiteSettings} onSaveSettings={saveSiteSettings} />}
+          {section === "notifications" && <NotificationsView data={data} api={api} onRefresh={loadSection} onNotice={setNotice} />}
           {section === "reports" && <ReportsView report={report} range={range} setRange={setRange} />}
           {section === "templates" && <SiteDesignView settings={siteSettings} setSettings={setSiteSettings} saved={savedSiteSettings} onSave={saveSiteSettings} />}
         </div>
       </main>
 
       {eventForm && <EventModal form={eventForm} setForm={setEventForm} onSubmit={saveEvent} onClose={() => setEventForm(null)} />}
-      {newRuleProduct && <RuleModal product={newRuleProduct} onSubmit={saveRule} onClose={() => setNewRuleProduct(null)} />}
-      {selectedOrder && <OrderModal order={selectedOrder} onClose={() => setSelectedOrder(null)} onStatus={changeOrderStatus} />}
+      {addingUser && <UserModal isSuperAdmin={isSuperAdmin} onSave={addUser} onClose={() => setAddingUser(false)} />}
+      {eventTools && <EventGuestToolsModal event={eventTools} api={api} onClose={() => setEventTools(null)} />}
+      {selectedOrder && <OrderModal order={selectedOrder} api={api} onChanged={loadSection} onClose={() => setSelectedOrder(null)} onStatus={changeOrderStatus} />}
     </div>
   );
 }
@@ -314,12 +285,8 @@ function localDateTime(value) {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}T${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
 }
 
-function PageTitle({ eyebrow, title, description, action }) {
-  return <div className="admin-page-title"><div><p>{eyebrow}</p><h1>{title}</h1>{description && <span>{description}</span>}</div>{action}</div>;
-}
-
-function Overview({ data, onOrders, onOrder }) {
-  if (!data) return <PageTitle eyebrow="YOUR KEEP-SAKE STUDIO" title="Good afternoon." description="Your workspace is getting ready." />;
+function Overview({ data, onOrders, onEmails, onOrder }) {
+  if (!data) return <PageTitle eyebrow="YOUR DEARMEMORY STUDIO" title={`Good ${new Date().getHours() < 12 ? "morning" : new Date().getHours() < 17 ? "afternoon" : "evening"}.`} description="Your workspace is getting ready." />;
   const metrics = [
     ["Recorded revenue", money(data.dashboard.recordedRevenue), "Verified successful payment records"],
     ["All orders", data.dashboard.totalOrders, `${data.dashboard.pendingOrders} need attention`],
@@ -327,7 +294,7 @@ function Overview({ data, onOrders, onOrder }) {
     ["Registered users", data.dashboard.totalUsers, `${data.dashboard.completedOrders} completed orders`],
   ];
   return <>
-    <PageTitle eyebrow="YOUR KEEP-SAKE STUDIO" title="Good afternoon." description="A clear view of the moments and orders in motion." action={<button className="admin-primary-button compact" onClick={onOrders}>Review orders <span>→</span></button>} />
+    <PageTitle eyebrow="YOUR DEARMEMORY STUDIO" title={`Good ${new Date().getHours() < 12 ? "morning" : new Date().getHours() < 17 ? "afternoon" : "evening"}.`} description="A clear view of the moments and orders in motion." action={<button className="admin-primary-button compact" onClick={onOrders}>Review orders <span>→</span></button>} />
     <div className="admin-metric-grid">{metrics.map(([label, value, note]) => <article className="admin-metric" key={label}><span>{label}</span><strong>{value}</strong><small>{note}</small></article>)}</div>
     <div className="admin-overview-grid">
       <section className="admin-panel">
@@ -335,11 +302,10 @@ function Overview({ data, onOrders, onOrder }) {
         <OrderTable orders={data.orders} onStatus={() => {}} onOrder={onOrder} compact />
       </section>
       <section className="admin-panel notification-panel">
-        <div className="panel-heading"><div><p>DELIVERY CHECK</p><h2>Email notifications</h2></div><span className={`status-chip ${data.notification.configured ? "positive" : "warning"}`}>{data.notification.configured ? "Ready" : "Needs setup"}</span></div>
+        <div className="panel-heading"><div><p>DELIVERY CHECK</p><h2>Email notifications</h2></div><span className={`status-chip ${data.notification.configured && !data.notification.failed ? "positive" : "warning"}`}>{!data.notification.configured ? "Needs setup" : data.notification.failed ? "Check failures" : "Ready"}</span></div>
         <div className="notification-illustration">✉</div>
-        <h3>{data.notification.configured ? "SMTP connection configured" : "Connect an email provider"}</h3>
-        <p>{data.notification.message} Order confirmations and status updates are sent only when delivery is configured.</p>
-        {!data.notification.configured && <div className="setup-hint"><strong>Configuration required</strong><span>SMTP host, port, account credentials and verified sender address.</span></div>}
+        <h3>{data.notification.message}</h3>
+        <button className="admin-link-button" onClick={onEmails}>See all emails <span>→</span></button>
       </section>
     </div>
     <div className="admin-footnote">Revenue shown is based on successful payment records in KeepSake. It is not Paystack settlement reconciliation.</div>
@@ -349,14 +315,19 @@ function Overview({ data, onOrders, onOrder }) {
 function SiteDesignView({ settings, setSettings, saved, onSave }) {
   const isDirty = settings.template !== saved.template || settings.theme !== saved.theme;
   return <>
-    <PageTitle eyebrow="YOUR PUBLIC FRONT DOOR" title="Site design" description="Choose the landing-page layout and colour palette visitors will see." action={<button className="admin-primary-button compact" onClick={onSave} disabled={!isDirty}>Publish design <span>↗</span></button>} />
+    <PageTitle eyebrow="DEARMEMORY BRAND SYSTEM" title="Site design" description="The DearMemory identity is applied across the storefront, guest pages, editor and admin." action={<button className="admin-primary-button compact" onClick={onSave} disabled={!isDirty}>Save site design <span>↗</span></button>} />
     <section className="admin-panel template-settings-panel">
-      <div className="panel-heading"><div><p>01 / CHOOSE A LAYOUT</p><h2>Landing page templates</h2></div><span className="status-chip positive">3 designs</span></div>
+      <div className="panel-heading"><div><p>01 / CHOOSE A LAYOUT</p><h2>Landing page templates</h2></div><span className="status-chip positive">3 layouts · DearMemory palette</span></div>
       <div className="template-choice-grid">{LANDING_TEMPLATES.map((template) => <button type="button" className={`template-choice ${settings.template === template.id ? "selected" : ""}`} key={template.id} onClick={() => setSettings({ ...settings, template: template.id })} aria-pressed={settings.template === template.id}>
         <span className={`template-preview template-preview-${template.id}`}><img src={template.image} alt="" /><i /><b>keepsake.</b><small>{template.name}</small></span>
         <span className="template-choice-copy"><strong>{template.name}</strong><small>{template.description}</small></span>
         <span className="template-radio" aria-hidden="true">{settings.template === template.id ? "✓" : ""}</span>
       </button>)}</div>
+    </section>
+    <section className="admin-panel brand-reference-panel">
+      <div className="panel-heading"><div><p>02 / BRAND REFERENCE</p><h2>DearMemory palette</h2></div><span className="status-chip neutral">Default system</span></div>
+      <div className="brand-swatches">{[["Navy", "#1F2A4D"], ["Plum", "#8A3F7A"], ["Orchid", "#C894BC"], ["Ink", "#121A33"], ["Ash", "#5B6378"], ["Lilac mist", "#F4EEF3"]].map(([name, value]) => <div key={name}><i style={{ backgroundColor: value }} /><span><strong>{name}</strong><small>{value}</small></span></div>)}</div>
+      <p className="admin-footnote">Alegreya headings · Fira Sans body text and controls.</p>
     </section>
     <section className="admin-panel theme-settings-panel">
       <div className="panel-heading"><div><p>02 / SET THE MOOD</p><h2>Colour themes</h2></div><span className="status-chip neutral">Applies across the selected design</span></div>
@@ -380,7 +351,8 @@ function StatusBadge({ value }) {
   return <span className={`status-chip ${klass}`}>{titleCase(value)}</span>;
 }
 
-function OrderTable({ orders = [], onStatus, onOrder, compact = false }) {
+function OrderTable({ orders, onStatus, onOrder, compact = false }) {
+  if (!orders) return null;
   if (!orders.length) return <div className="admin-empty"><span>▤</span><strong>No orders to show yet</strong><p>Orders will appear here as soon as customers place them.</p></div>;
   return <div className="admin-table-wrap"><table className="admin-table"><thead><tr><th>ORDER</th><th>CUSTOMER</th><th>DATE</th><th>AMOUNT</th><th>STATUS</th>{!compact && <th />}</tr></thead><tbody>
     {orders.map((order) => <tr key={order.id} onClick={() => onOrder(order)} className="clickable-row">
@@ -399,64 +371,87 @@ function OrdersView({ data, search, setSearch, statusFilter, setStatusFilter, on
     <PageTitle eyebrow="ORDER DESK" title="Orders" description="Follow every keepsake from first deposit to finished order." />
     <div className="admin-toolbar"><SearchBox value={search} onChange={setSearch} placeholder="Search order number or customer…" /><select className="admin-filter" value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)}><option value="">All statuses</option>{ORDER_STATUSES.map((status, index) => <option key={status} value={index}>{titleCase(status)}</option>)}</select><span className="results-count">{data?.length ?? 0} orders</span></div>
     <section className="admin-panel table-panel"><OrderTable orders={data} onStatus={onStatus} onOrder={onOrder} /></section>
-    <p className="admin-footnote">Changing an order status may send an email notification if SMTP is configured. Payments shown are records only; Paystack verification is not connected.</p>
+    <p className="admin-footnote">Changing an order’s status emails the customer. Payments shown were verified with Paystack.</p>
   </>;
 }
 
-function EventsView({ data, search, setSearch, onCreate, onEdit }) {
+function TravelBookPrintQueue({ data, api }) {
+  const [downloading, setDownloading] = useState("");
+  const [error, setError] = useState("");
+  const download = async (id) => {
+    setDownloading(id);
+    setError("");
+    try {
+      const book = await api(`/api/v1/admin/travel-books/${id}/print-file`);
+      const { downloadTravelBookPdf } = await import("./travel-book-export.js");
+      await downloadTravelBookPdf(book);
+    } catch (requestError) { setError(requestError.message); }
+    finally { setDownloading(""); }
+  };
+  return <>
+    <PageTitle eyebrow="CUSTOMER-DESIGNED KEEPSAKES" title="Travel Book print queue" description="Books customers have submitted for hardcopy production review." />
+    <div className="travel-print-spec-banner"><strong>DearMemory launch print brief</strong><span>A4 portrait only · 8.25 × 11.85 in trim · 1 mm bleed and safe margin · CMYK PDF or CorelDRAW · 1200 dpi artwork requirement</span><small>Downloaded editor PDFs are RGB raster handoff previews, not validated CMYK/1200 dpi files. The printer must complete and approve prepress conversion.</small></div>
+    {error && <div className="admin-alert error" role="alert">{error}</div>}
+    <section className="print-queue-grid">{(data || []).map((book) => <article className="admin-panel print-queue-card" key={book.id}>
+      <div><p>{book.orderNumber}</p><h2>{book.title}</h2><span>{book.pageCount} pages · {titleCase(book.templateName)} template</span></div>
+      <div><strong>{book.customerName}</strong><a href={`mailto:${encodeURIComponent(book.customerEmail)}`}>{book.customerEmail}</a></div>
+      <div className="print-queue-status"><span>Submitted for print</span><small>{date(book.submittedAt)} · {book.pageCountSaved}/{book.pageCount} pages saved</small><button className="admin-secondary-button" disabled={downloading === book.id} onClick={() => download(book.id)}>{downloading === book.id ? "Preparing PDF…" : "Download print PDF ↓"}</button></div>
+    </article>)}{data?.length === 0 && <div className="admin-panel admin-empty"><strong>No Travel Books in the print queue</strong><p>Customer submissions will appear here.</p></div>}</section>
+    <p className="admin-footnote">The queue records customer submission and sends them an email confirmation. It does not yet send files to a printer or handle shipping.</p>
+  </>;
+}
+
+function EventsView({ data, search, setSearch, onCreate, onEdit, onTools }) {
   return <>
     <PageTitle eyebrow="CELEBRATIONS IN MOTION" title="Events" description="Manage event details and the guest pages connected to orders." action={<button className="admin-primary-button compact" onClick={onCreate}>Add event <span>＋</span></button>} />
     <div className="admin-toolbar"><SearchBox value={search} onChange={setSearch} placeholder="Search event or guest code…" /><span className="results-count">{data?.length ?? 0} events</span></div>
-    <section className="admin-panel table-panel"><div className="admin-table-wrap"><table className="admin-table"><thead><tr><th>EVENT</th><th>OWNER</th><th>EVENT DATE</th><th>ORDERS / PHOTOS</th><th>GUEST CODE</th><th>STATUS</th><th /></tr></thead><tbody>
-      {(data || []).map((item) => <tr key={item.id}><td><strong>{item.name}</strong><small>{item.description || "No description"}</small></td><td><strong>{item.ownerName}</strong><small>{item.ownerEmail || item.ownerId}</small></td><td>{date(item.eventDate)}</td><td>{item.orderCount} orders <span className="muted-separator">/</span> {item.photoCount} photos</td><td><code>{item.guestCode}</code></td><td><StatusBadge value={EVENT_STATUSES[item.status] || item.status} /></td><td><button className="row-action" onClick={() => onEdit(item)}>Edit</button></td></tr>)}
-    </tbody></table>{!data?.length && <div className="admin-empty"><strong>No events found</strong><p>Create an event to get started.</p></div>}</div></section>
-    <p className="admin-footnote">Event setup is included here for staff administration. This does not introduce an owner-facing event dashboard.</p>
+    <section className="admin-panel table-panel"><div className="admin-table-wrap"><table className="admin-table"><thead><tr><th>EVENT</th><th>OWNER</th><th>EVENT DATE</th><th>ORDERS / PHOTOS</th><th>GUEST DISCOUNT</th><th>STATUS</th><th /></tr></thead><tbody>
+      {(data || []).map((item) => <tr key={item.id}><td><strong>{item.name}</strong><small>{item.description || "No description"}</small></td><td><strong>{item.ownerName}</strong><small>{item.ownerEmail || item.ownerId}</small></td><td>{date(item.eventDate)}</td><td>{item.orderCount} orders <span className="muted-separator">/</span> {item.photoCount} photos</td><td>{Number(item.guestDiscountPercent || 0)}%</td><td><StatusBadge value={EVENT_STATUSES[item.status] || item.status} /></td><td><button className="row-action" onClick={() => onTools(item)}>Guest tools</button> <button className="row-action" onClick={() => onEdit(item)}>Edit</button></td></tr>)}
+    </tbody></table>{data?.length === 0 && <div className="admin-empty"><strong>No events found</strong><p>Create an event to get started.</p></div>}</div></section>
+    <p className="admin-footnote">Publish an event to activate its guest page. Guest tools provide the shareable QR code and photo moderation queue.</p>
   </>;
 }
 
-function UsersView({ data, search, setSearch, isSuperAdmin, onRole }) {
+function UsersView({ data, search, setSearch, isSuperAdmin, onRole, onAdd, onResend }) {
   return <>
-    <PageTitle eyebrow="PEOPLE & PERMISSIONS" title="Users" description="See who is on the platform and manage access deliberately." />
+    <PageTitle eyebrow="PEOPLE & PERMISSIONS" title="Users" description="See who is on the platform and manage access deliberately." action={<button className="admin-primary-button compact" onClick={onAdd}>Add user <span>＋</span></button>} />
     <div className="admin-toolbar"><SearchBox value={search} onChange={setSearch} placeholder="Search name or email…" /><span className="results-count">{data?.length ?? 0} users</span></div>
     <section className="admin-panel table-panel"><div className="admin-table-wrap"><table className="admin-table"><thead><tr><th>PERSON</th><th>EMAIL</th><th>ROLE</th><th>ACCESS</th></tr></thead><tbody>
       {(data || []).map((user) => {
         const role = user.roles?.[0] || "Guest";
         const canManageRole = isSuperAdmin || !["Admin", "SuperAdmin"].includes(role);
-        const roleOptions = isSuperAdmin ? ROLES : ["Owner", "Guest", "Designer"];
+        // A protected role stays visible to an Admin, who cannot change it.
+        const roleOptions = canManageRole ? rolesFor(isSuperAdmin) : [role];
         return <tr key={user.id}><td><span className="person-cell"><span className="person-avatar">{user.fullName?.slice(0, 1)?.toUpperCase() || "?"}</span><strong>{user.fullName || "Unnamed user"}</strong></span></td><td>{user.email}</td><td>
           <select className="role-select" value={role} disabled={!canManageRole} onChange={(event) => onRole(user, event.target.value)}>{roleOptions.map((option) => <option key={option}>{option}</option>)}</select>
-        </td><td><span className={`access-indicator ${canManageRole ? "active" : ""}`} />{canManageRole ? "Active" : "Protected role"}</td></tr>;
+        </td><td><span className={`access-indicator ${canManageRole && !user.invited ? "active" : ""}`} />{user.invited ? "Invited, no password yet" : canManageRole ? "Active" : "Protected role"}
+          {user.invited && canManageRole && <> <button className="row-action" onClick={() => onResend(user)}>Resend invitation</button></>}</td></tr>;
       })}
-    </tbody></table>{!data?.length && <div className="admin-empty"><strong>No matching users</strong><p>Try a different search.</p></div>}</div></section>
-    <p className="admin-footnote">{isSuperAdmin ? "SuperAdmins can assign elevated roles. Role changes take effect after the user signs in again for a refreshed token." : "Only a SuperAdmin can grant or change Admin and SuperAdmin access."} Password-reset emails require a configured email provider.</p>
+    </tbody></table>{data?.length === 0 && <div className="admin-empty"><strong>No matching users</strong><p>Try a different search.</p></div>}</div></section>
+    <p className="admin-footnote">{isSuperAdmin ? "SuperAdmins can assign elevated roles. A role change signs the person out and emails them; the new access applies when they sign in again." : "Only a SuperAdmin can grant or change Admin and SuperAdmin access."}</p>
   </>;
 }
 
-function PricingView({ data, loading, loadError, onSave, onAddRule, onRuleSave }) {
-  return <>
-    <PageTitle eyebrow="THE NUMBERS BEHIND THE STORY" title="Pricing" description="Keep product pricing and active adjustments in one place." />
-    {loading && !data ? <div className="pricing-grid">{[1, 2, 3, 4].map((item) => <div className="product-editor-skeleton" key={item}><i /><i /><i /><i /></div>)}</div> :
-      <div className="pricing-grid">{(Array.isArray(data) ? data : []).map((product) => <ProductEditor key={product.id} product={product} onSave={onSave} onAddRule={onAddRule} onRuleSave={onRuleSave} />)}</div>}
-    {!loading && !data?.length && <section className="admin-panel admin-empty"><strong>{loadError ? "Pricing could not be loaded" : "No products configured"}</strong><p>{loadError ? "Check the API connection and try again." : "Products can be seeded or created through the API."}</p></section>}
-    <p className="admin-footnote">Price changes apply to new orders and do not rewrite existing order totals. Price adjustments are currently additive rules.</p>
-  </>;
-}
-
-function ProductEditor({ product, onSave, onAddRule, onRuleSave }) {
-  const [form, setForm] = useState({ name: product.name, description: product.description || "", basePrice: product.basePrice, isActive: product.isActive });
-  const [dirty, setDirty] = useState(false);
-  const rules = Array.isArray(product.priceRules) ? product.priceRules : [];
-  const activeAdjustments = rules.filter((rule) => rule.isActive).reduce((total, rule) => total + Number(rule.priceAdjustment || 0), 0);
-  return <article className="admin-panel product-editor tilt-card" data-tilt>
-    <div className="product-editor-head"><div><span className="product-type-label">{titleCase(["PreEventMagazine", "PostEventMagazine", "HardcoverPhotobook", "TravelBook"][product.type] || "Keepsake")}</span><h2>{product.name}</h2></div><span className={`status-chip ${product.isActive ? "positive" : "neutral"}`}>{product.isActive ? "Active" : "Paused"}</span></div>
-    <label>Product name<input value={form.name} onChange={(event) => { setDirty(true); setForm({ ...form, name: event.target.value }); }} /></label>
-    <label>Description<textarea rows="2" value={form.description} onChange={(event) => { setDirty(true); setForm({ ...form, description: event.target.value }); }} /></label>
-    <div className="pricing-edit-row"><label>Base price (NGN)<input type="number" min="0" step="500" value={form.basePrice} onChange={(event) => { setDirty(true); setForm({ ...form, basePrice: Number(event.target.value) }); }} /></label><label className="toggle-label"><input type="checkbox" checked={form.isActive} onChange={(event) => { setDirty(true); setForm({ ...form, isActive: event.target.checked }); }} /> Available to order</label></div>
-    <div className="price-preview"><span>Current configured unit price</span><strong>{money(Number(form.basePrice) + activeAdjustments)}</strong></div>
-    <div className="rule-list-head"><strong>Price adjustments</strong><button className="admin-link-button" onClick={() => onAddRule(product)}>＋ Add rule</button></div>
-    {rules.length ? <div className="rule-list">{rules.map((rule) => <label className="rule-row" key={rule.id}><span><strong>{rule.name}</strong><small>{rule.parameter}</small></span><strong>{rule.priceAdjustment >= 0 ? "+" : ""}{money(rule.priceAdjustment)}</strong><input aria-label={`Enable ${rule.name}`} type="checkbox" checked={rule.isActive} onChange={(event) => onRuleSave(product, { name: rule.name, parameter: rule.parameter, priceAdjustment: rule.priceAdjustment, isActive: event.target.checked, id: rule.id })} /></label>)}</div> : <p className="no-rules">No price adjustments configured.</p>}
-    {dirty && <button className="admin-primary-button save-product" onClick={() => { onSave(product, form); setDirty(false); }}>Save product <span>✓</span></button>}
-  </article>;
+function UserModal({ isSuperAdmin, onSave, onClose }) {
+  const [role, setRole] = useState("Owner");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const submit = async (event) => {
+    event.preventDefault();
+    const { fullName, email } = Object.fromEntries(new FormData(event.currentTarget));
+    setBusy(true);
+    setError("");
+    try { await onSave({ fullName: fullName.trim(), email: email.trim(), role }); }
+    catch (requestError) { setError(requestError.message); setBusy(false); }
+  };
+  return <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget && !busy) onClose(); }}><form className="admin-modal user-modal" onSubmit={submit}>
+    <div className="modal-head"><div><p>PEOPLE & PERMISSIONS</p><h2>Add a user</h2></div><button type="button" className="modal-close" aria-label="Close" onClick={onClose}>×</button></div>
+    {error && <div className="admin-alert error" role="alert">{error}</div>}
+    <label>Full name<input name="fullName" required maxLength="200" autoFocus /></label>
+    <label>Email address<input name="email" type="email" required maxLength="254" /><small>We’ll email them a link to set their own password. It works for 24 hours, and you can send another from the list.</small></label>
+    <label>User type<select value={role} onChange={(event) => setRole(event.target.value)}>{rolesFor(isSuperAdmin).map((option) => <option value={option} key={option}>{titleCase(option)}</option>)}</select><small>{ROLE_NOTES[role]}</small></label>
+    <div className="modal-actions"><button type="button" className="admin-secondary-button" onClick={onClose}>Cancel</button><button className="admin-primary-button" disabled={busy}>{busy ? "Adding…" : "Add user"} <span>→</span></button></div>
+  </form></div>;
 }
 
 function ReportsView({ report, range, setRange }) {
@@ -487,33 +482,105 @@ function EventModal({ form, setForm, onSubmit, onClose }) {
     <div className="modal-head"><div><p>EVENT DETAILS</p><h2>{form.id ? "Edit event" : "Create an event"}</h2></div><button type="button" className="modal-close" onClick={onClose}>×</button></div>
     <label>Event name<input required value={form.name} onChange={(event) => update("name", event.target.value)} /></label>
     <label>Description<textarea rows="3" value={form.description || ""} onChange={(event) => update("description", event.target.value)} /></label>
+    <label>Owner’s account email<input type="email" value={form.ownerEmail || ""} onChange={(event) => update("ownerEmail", event.target.value)} /><small>The owner needs an account first. They get the guest link by email when you publish, and can approve guest photos.</small></label>
     <label>Event date<input type="datetime-local" required value={form.eventDate || ""} onChange={(event) => update("eventDate", event.target.value)} /></label>
     <div className="form-two-col"><label>Content deadline<input type="datetime-local" value={form.contentDeadline || ""} onChange={(event) => update("contentDeadline", event.target.value)} /></label><label>Proof deadline<input type="datetime-local" value={form.proofDeadline || ""} onChange={(event) => update("proofDeadline", event.target.value)} /></label></div>
+    <label>Guest keepsake discount (%)<input type="number" min="0" max="99.99" step="0.5" value={form.guestDiscountPercent ?? 0} onChange={(event) => update("guestDiscountPercent", event.target.value)} /><small>Applied automatically to guest orders started from this event page.</small></label>
     <label>Status<select value={form.status ?? "0"} onChange={(event) => update("status", event.target.value)}>{EVENT_STATUSES.map((status, index) => <option value={index} key={status}>{titleCase(status)}</option>)}</select></label>
     <div className="modal-actions"><button type="button" className="admin-secondary-button" onClick={onClose}>Cancel</button><button className="admin-primary-button">{form.id ? "Save changes" : "Create event"} <span>→</span></button></div>
   </form></div>;
 }
 
-function RuleModal({ product, onSubmit, onClose }) {
-  return <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}><form className="admin-modal" onSubmit={onSubmit}>
-    <div className="modal-head"><div><p>PRICE ADJUSTMENT</p><h2>Add a pricing rule</h2></div><button type="button" className="modal-close" onClick={onClose}>×</button></div>
-    <p className="modal-intro">This rule adjusts the unit price for <strong>{product.name}</strong>. Adjustments are currently added to the base price.</p>
-    <label>Rule name<input name="name" required placeholder="e.g. Premium linen cover" /></label>
-    <label>Parameter<input name="parameter" required placeholder="e.g. cover=linen" /></label>
-    <label>Price adjustment (NGN)<input name="priceAdjustment" type="number" step="100" required defaultValue="0" /></label>
-    <label className="toggle-label"><input name="isActive" type="checkbox" defaultChecked /> Rule is active</label>
-    <div className="modal-actions"><button type="button" className="admin-secondary-button" onClick={onClose}>Cancel</button><button className="admin-primary-button">Add rule <span>→</span></button></div>
-  </form></div>;
+function EventGuestToolsModal({ event, api, onClose }) {
+  const [qr, setQr] = useState("");
+  const [photos, setPhotos] = useState([]);
+  const [error, setError] = useState("");
+  const [busyPhoto, setBusyPhoto] = useState("");
+  const guestUrl = `${window.location.origin}/event/${encodeURIComponent(event.guestCode)}`;
+
+  const loadPhotos = useCallback(async () => {
+    try {
+      setPhotos(await api(`/api/v1/photos/events/${event.id}`));
+      setError("");
+    } catch (requestError) { setError(requestError.message); }
+  }, [api, event.id]);
+
+  useEffect(() => {
+    QRCode.toDataURL(guestUrl, { width: 320, margin: 2, color: { dark: "#24362b", light: "#ffffff" } })
+      .then(setQr)
+      .catch((qrError) => setError(qrError.message));
+    loadPhotos();
+  }, [guestUrl, loadPhotos]);
+
+  const moderate = async (photo, approved) => {
+    setBusyPhoto(photo.id);
+    try {
+      await api(`/api/v1/photos/${photo.id}/approval?approved=${approved}`, { method: "POST" });
+      await loadPhotos();
+    } catch (requestError) { setError(requestError.message); }
+    finally { setBusyPhoto(""); }
+  };
+  const pending = photos.filter((photo) => photo.status === 0);
+
+  return <div className="modal-backdrop" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}><section className="admin-modal event-guest-tools">
+    <div className="modal-head"><div><p>EVENT GUEST EXPERIENCE</p><h2>{event.name}</h2></div><button type="button" className="modal-close" onClick={onClose}>×</button></div>
+    <p>Scan or share this QR code to open the event guest page.</p>
+    {qr && <div className="event-qr"><img src={qr} alt={`QR code for ${event.name} guest page`} /><a href={qr} download={`${event.guestCode}-guest-page.png`}>Download QR code</a><a href={guestUrl} target="_blank" rel="noreferrer">Open guest page ↗</a></div>}
+    {Number(event.status) !== 1 && <div className="admin-alert error" role="status">This event is not published. Publish it in Edit event before guests can open the page.</div>}
+    <div className="photo-review-heading"><div><p>PHOTO MODERATION</p><h3>{pending.length} awaiting review</h3></div><button className="row-action" onClick={loadPhotos}>Refresh</button></div>
+    {error && <div className="admin-alert error" role="alert">{error}</div>}
+    <div className="event-photo-review">{pending.map((photo) => <article key={photo.id}><img src={fileUrl(photo.fileUrl)} alt="Guest-submitted event" /><div><small>{photo.fileName}</small><div><button className="row-action" disabled={busyPhoto === photo.id} onClick={() => moderate(photo, true)}>Approve</button><button className="row-action danger" disabled={busyPhoto === photo.id} onClick={() => moderate(photo, false)}>Reject</button></div></div></article>)}{!pending.length && <p className="admin-footnote">No guest photos are waiting for review.</p>}</div>
+  </section></div>;
 }
 
-function OrderModal({ order, onClose, onStatus }) {
+function OrderDesign({ order, api, onChanged }) {
+  const [designers, setDesigners] = useState([]);
+  const [designerId, setDesignerId] = useState(order.designerId || "");
+  const [proofs, setProofs] = useState(order.proofs || []);
+  const [viewing, setViewing] = useState(false);
+  const [message, setMessage] = useState({ error: false, text: "" });
+  const [busy, setBusy] = useState(false);
+  const latest = proofs[0];
+  useEffect(() => { api("/api/v1/admin/designers").then(setDesigners).catch((requestError) => setMessage({ error: true, text: requestError.message })); }, [api]);
+  const run = async (action, text) => {
+    setBusy(true);
+    try { await action(); setMessage({ error: false, text }); await onChanged(); }
+    catch (requestError) { setMessage({ error: true, text: requestError.message }); }
+    finally { setBusy(false); }
+  };
+  const assign = (id) => run(async () => {
+    await api(`/api/v1/orders/${order.id}/designer`, { method: "PUT", body: JSON.stringify({ designerId: id || null }) });
+    setDesignerId(id);
+  }, id ? "Designer assigned and emailed." : "Designer removed.");
+  const upload = (event) => {
+    event.preventDefault();
+    const form = event.currentTarget;
+    run(async () => {
+      await api(`/api/v1/proofs/orders/${order.id}`, { method: "POST", body: new FormData(form) });
+      setProofs(await api(`/api/v1/proofs/orders/${order.id}`));
+      form.reset();
+    }, "Proof saved and the customer emailed.");
+  };
+  return <div className="order-design"><h3 className="detail-subhead">Design and proofs</h3>
+    <label>Designer<select disabled={busy} value={designerId} onChange={(event) => assign(event.target.value)}><option value="">Not assigned</option>{designers.map((designer) => <option key={designer.id} value={designer.id}>{designer.fullName || designer.email}</option>)}</select></label>
+    <p><a href={`/photo-studio/${order.id}`} target="_blank" rel="noreferrer">Open the customer’s photos ↗</a></p>
+    {!designers.length && <p>Give someone the Designer role in Users to assign work.</p>}
+    {latest && <><p><strong>Proof {latest.revisionNumber}: {{ Uploaded: "waiting for the customer", Approved: "approved", RevisionRequested: "changes requested" }[latest.status]}</strong>{latest.generalComment ? `\n${latest.generalComment}` : ""}</p>
+      <button type="button" className="row-action" onClick={() => setViewing(!viewing)}>{viewing ? "Hide proof" : "View proof"}</button>{viewing && <ProofFile proof={latest} />}</>}
+    {latest?.status !== "Approved" && <details><summary>Upload a proof yourself</summary><form onSubmit={upload}><label>PDF or image<input name="uploadFile" type="file" required accept="application/pdf,image/jpeg,image/png,image/webp" /></label><label>Note to the customer<textarea name="note" rows="2" maxLength="2000" /></label><button className="admin-secondary-button" disabled={busy}>Upload and email the customer</button></form></details>}
+    {message.text && <div className={`admin-alert ${message.error ? "error" : "success"}`} role="status">{message.text}</div>}
+  </div>;
+}
+
+function OrderModal({ order, api, onChanged, onClose, onStatus }) {
   return <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}><section className="admin-modal order-detail-modal">
     <div className="modal-head"><div><p>ORDER DETAIL</p><h2>{order.orderNumber}</h2></div><button type="button" className="modal-close" onClick={onClose}>×</button></div>
-    <div className="order-detail-meta"><div><span>Customer</span><strong>{order.customerName || order.customerId}</strong><small>{order.customerEmail || ""}</small></div><div><span>Placed</span><strong>{date(order.createdAt)}</strong></div><div><span>Order total</span><strong>{money(order.totalAmount)}</strong></div></div>
+    <div className="order-detail-meta"><div><span>Customer</span><strong>{order.customerName || order.customerId}</strong><small>{[order.customerEmail, order.customerPhone].filter(Boolean).join(", ")}</small></div><div><span>Placed</span><strong>{date(order.createdAt)}</strong></div><div><span>Order total</span><strong>{money(order.totalAmount)}</strong></div></div>
     <div className="order-detail-status"><span>Update status</span><select className="admin-filter" value={order.status} onChange={(event) => onStatus(order, Number(event.target.value))}>{ORDER_STATUSES.map((status, index) => <option value={index} key={status}>{titleCase(status)}</option>)}</select></div>
+    <OrderDesign order={order} api={api} onChanged={onChanged} />
     <h3 className="detail-subhead">Items</h3><div className="detail-items">{(order.items || []).map((item) => <div key={item.id}><span>{item.productName} <small>× {item.quantity}</small></span><strong>{money(item.lineTotal)}</strong></div>)}</div>
     <div className="order-totals"><div><span>Subtotal</span><strong>{money(order.subtotal)}</strong></div><div><span>Discount</span><strong>−{money(order.discountAmount)}</strong></div><div><span>50% deposit</span><strong>{money(order.depositAmount)}</strong></div><div><span>Balance</span><strong>{money(order.balanceAmount)}</strong></div></div>
-    <h3 className="detail-subhead">Payment records <small>(not independently verified)</small></h3>
+    <h3 className="detail-subhead">Payment records</h3>
     {(order.payments || []).length ? <div className="detail-items">{order.payments.map((payment) => <div key={payment.id}><span>{payment.reference || "Payment"} · {titleCase(["Deposit", "Balance", "Guest Order"][payment.purpose] || payment.purpose)}</span><strong>{money(payment.amount)}</strong></div>)}</div> : <p className="modal-intro">No payment records yet.</p>}
     <div className="modal-actions"><button className="admin-primary-button" onClick={onClose}>Done</button></div>
   </section></div>;
