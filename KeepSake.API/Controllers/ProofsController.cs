@@ -180,16 +180,69 @@ public sealed class ProofsController(
         return Ok(ToResponse(proof));
     }
 
+    private static readonly System.Text.Json.JsonSerializerOptions ReportJson = new()
+    {
+        PropertyNamingPolicy = System.Text.Json.JsonNamingPolicy.CamelCase,
+        Converters = { new System.Text.Json.Serialization.JsonStringEnumConverter() }
+    };
+
+    /// <summary>
+    /// Checks an approved proof against the printer's specification (size, bleed, resolution, colour) and records the result.
+    /// The file is not changed. The approved proof itself is what goes to the printer once the check has no errors.
+    /// </summary>
     [HttpPost("{id:guid}/print-file")]
     [Authorize(Roles = "SuperAdmin,Admin")]
-    public async Task<IActionResult> GeneratePrintFile(Guid id)
+    public async Task<IActionResult> GeneratePrintFile(Guid id, CancellationToken cancellationToken)
     {
-        var proof = await db.Proofs.FindAsync(id);
+        var proof = await db.Proofs.FindAsync([id], cancellationToken);
         if (proof is null) return NotFound();
         if (proof.Status != ProofStatus.Approved) return BadRequest("Only approved proofs can generate print files.");
-        return Problem(statusCode: StatusCodes.Status501NotImplemented, title: "Print files are not generated yet.",
-            detail: "CMYK conversion, bleed and margin checks are still to be built. Prepare this file with the printer for now.");
+        var item = proof.OrderItemId is null ? null
+            : await db.OrderItems.AsNoTracking().FirstOrDefaultAsync(x => x.Id == proof.OrderItemId, cancellationToken);
+        await using var stream = storage.Open(proof.FileUrl);
+        if (stream is null) return NotFound("The proof file is no longer available.");
+
+        var report = await PrintPreflight.CheckAsync(stream, Path.GetExtension(proof.FileUrl),
+            PrintPreflight.PageCountFromOptions(item?.OptionsJson), cancellationToken);
+
+        var printFile = await db.PrintFiles.FirstOrDefaultAsync(x => x.OrderId == proof.OrderId && x.FileUrl == proof.FileUrl, cancellationToken);
+        if (printFile is null)
+        {
+            printFile = new PrintFile { OrderId = proof.OrderId, FileUrl = proof.FileUrl };
+            db.PrintFiles.Add(printFile);
+        }
+        printFile.Status = report.Passed ? PrintFileStatus.Generated : PrintFileStatus.Failed;
+        printFile.ValidationResult = System.Text.Json.JsonSerializer.Serialize(report, ReportJson);
+        printFile.UpdatedAt = DateTime.UtcNow;
+        await db.SaveChangesAsync(cancellationToken);
+        return Ok(ToPrintFileResponse(proof, printFile, report));
     }
+
+    /// <summary>The result of the last print file check for this proof, if there is one.</summary>
+    [HttpGet("{id:guid}/print-file")]
+    [Authorize(Roles = "SuperAdmin,Admin")]
+    public async Task<IActionResult> GetPrintFile(Guid id, CancellationToken cancellationToken)
+    {
+        var proof = await db.Proofs.AsNoTracking().FirstOrDefaultAsync(x => x.Id == id, cancellationToken);
+        if (proof is null) return NotFound();
+        var printFile = await db.PrintFiles.AsNoTracking()
+            .FirstOrDefaultAsync(x => x.OrderId == proof.OrderId && x.FileUrl == proof.FileUrl, cancellationToken);
+        if (printFile?.ValidationResult is null) return NotFound("This proof has not been checked yet.");
+        var report = System.Text.Json.JsonSerializer.Deserialize<PreflightReport>(printFile.ValidationResult, ReportJson);
+        return report is null ? NotFound("This proof has not been checked yet.") : Ok(ToPrintFileResponse(proof, printFile, report));
+    }
+
+    private static object ToPrintFileResponse(Proof proof, PrintFile printFile, PreflightReport report) => new
+    {
+        proofId = proof.Id,
+        status = printFile.Status.ToString(),
+        passed = report.Passed,
+        fileType = report.FileType,
+        pageCount = report.PageCount,
+        findings = report.Findings.Select(finding => new { level = finding.Level.ToString(), finding.Message, finding.Page }),
+        checkedAt = printFile.UpdatedAt ?? printFile.CreatedAt,
+        proofFileUrl = $"/api/v1/proofs/{proof.Id}/file"
+    };
 
     internal static object ToResponse(Proof proof) => new
     {

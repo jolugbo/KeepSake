@@ -162,8 +162,18 @@ function Products({ order, designers, api, onChanged }) {
   </div>;
 }
 
+const FINDING_LABEL = { Error: "Fix", Warning: "Check", Info: "Note" };
+
+function PrintCheck({ report }) {
+  return <div className={`admin-alert ${report.passed ? "" : "error"}`} role="status">
+    <strong>{report.passed ? "No problems found. The approved proof can go to the printer." : "Fix these before it goes to the printer."}</strong>
+    <ul>{report.findings.map((finding, index) => <li key={index}><strong>{FINDING_LABEL[finding.level]}:</strong> {finding.message}</li>)}</ul>
+  </div>;
+}
+
 function Product({ order, item, designing, api, onChanged }) {
   const [viewing, setViewing] = useState(null);
+  const [printCheck, setPrintCheck] = useState(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const latest = item.proofs[0];
@@ -173,6 +183,7 @@ function Product({ order, item, designing, api, onChanged }) {
     try { await work(); } catch (requestError) { setError(requestError.message); }
     finally { setBusy(false); }
   };
+  const checkPrintFile = () => run(async () => setPrintCheck(await api(`/api/v1/proofs/${latest.id}/print-file`, { method: "POST" })));
   const upload = (event) => {
     event.preventDefault();
     const form = event.currentTarget;
@@ -204,6 +215,8 @@ function Product({ order, item, designing, api, onChanged }) {
     {error && <div className="admin-alert error" role="alert">{error}</div>}</div>;
   return <div className="order-product"><p>{name}: {latest ? `proof ${latest.revisionNumber}, ${PROOF_STATUS[latest.status]}` : "no proof yet"}.{latest?.generalComment ? `\nCustomer: ${latest.generalComment}` : ""}</p>
     {latest && <button type="button" className="row-action" onClick={() => setViewing(viewing ? null : latest)}>{viewing ? "Hide proof" : "View proof"}</button>}{viewing && <ProofFile proof={viewing} />}
+    {latest?.status === "Approved" && <button type="button" className="row-action" disabled={busy} onClick={checkPrintFile}>{busy ? "Checking…" : "Check print file"}</button>}
+    {printCheck && printCheck.proofId === latest?.id && <PrintCheck report={printCheck} />}
     {designing && latest?.status !== "Approved" && <details><summary>Upload a proof yourself</summary><form onSubmit={upload}><label>PDF or image<input name="uploadFile" type="file" required accept="application/pdf,image/jpeg,image/png,image/webp" /></label><label>Note to the customer<textarea name="note" rows="2" maxLength="2000" /></label><button className="admin-secondary-button" disabled={busy}>Upload and email the customer</button></form></details>}
     {error && <div className="admin-alert error" role="alert">{error}</div>}</div>;
 }
