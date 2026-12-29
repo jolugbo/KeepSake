@@ -3,7 +3,7 @@ import PhotographerInvites from "./PhotographerInvites.jsx";
 import PhotoImage from "./PhotoImage.jsx";
 import PhotoUploader from "./PhotoUploader.jsx";
 import { isSmall, photoBlob, printSize } from "./photo-files.js";
-import { apiRequest } from "./session.js";
+import { apiRequest, hasOrderLink } from "./session.js";
 import "./photo-library.css";
 
 const PENDING = 0, APPROVED = 1, REJECTED = 2;
@@ -50,7 +50,8 @@ export default function PhotoLibrary({ scope, id, closed = false }) {
     catch (requestError) { setError(requestError.message); }
   };
   if (!photos) return error ? <div className="store-alert" role="alert">{error}</div> : <p className="account-muted">Loading photos…</p>;
-  const studio = `/photo-studio/${scope === "events" ? "event/" : ""}${id}`;
+  // The photo studio needs a sign-in; a private order link does not open it.
+  const studio = hasOrderLink() ? "" : `/photo-studio/${scope === "events" ? "event/" : ""}${id}`;
   const shown = photos.filter(FILTERS.find(([key]) => key === filter)[2]);
   const open = photos.find((photo) => photo.id === openId);
   return <div className="photo-library">
@@ -60,7 +61,7 @@ export default function PhotoLibrary({ scope, id, closed = false }) {
     }} />}
     {!closed && <PhotographerInvites scope={scope} id={id} />}
     {error && <div className="store-alert" role="alert">{error}</div>}
-    {!closed && photos.some((photo) => photo.status === APPROVED) && <div className="photo-studio-link"><a className="account-button" href={studio}>Open photo studio</a><span className="account-muted">Edit photos yourself, or leave them to your designer.</span></div>}
+    {!closed && studio && photos.some((photo) => photo.status === APPROVED) && <div className="photo-studio-link"><a className="account-button" href={studio}>Open photo studio</a><span className="account-muted">Edit photos yourself, or leave them to your designer.</span></div>}
     {photos.length > 0 && <div className="photo-filters" role="group" aria-label="Filter photos">{FILTERS.map(([key, label, test]) => {
       const count = photos.filter(test).length;
       return (count > 0 || key === "all" || key === filter) && <button key={key} type="button" aria-pressed={filter === key} onClick={() => setFilter(key)}>{label} ({count})</button>;

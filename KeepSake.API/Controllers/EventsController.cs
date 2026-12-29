@@ -11,7 +11,7 @@ namespace KeepSake.API.Controllers;
 [ApiController]
 [Route("api/v1/events")]
 [Authorize]
-public sealed class EventsController(KeepSakeDbContext db, NotificationService notifications) : ControllerBase
+public sealed class EventsController(KeepSakeDbContext db, NotificationService notifications, EventCopies copies) : ControllerBase
 {
     public sealed record EventRequest(string Name, string? Description, DateTime EventDate,
         DateTime? ContentDeadline, DateTime? ProofDeadline);
@@ -98,15 +98,42 @@ public sealed class EventsController(KeepSakeDbContext db, NotificationService n
                 x.Name,
                 x.Description,
                 x.EventDate,
-                x.ContentDeadline,
                 x.GuestCode,
                 x.GuestDiscountPercent,
+                x.OwnerId,
                 photos = x.Photos.Where(photo => photo.Status == PhotoStatus.Approved && !photo.IsPrivate)
                     .OrderByDescending(photo => photo.CreatedAt)
                     .Select(photo => new { photo.Id, photo.FileUrl, photo.FileName, photo.CreatedAt })
             })
             .FirstOrDefaultAsync(cancellationToken);
-        return item is null ? NotFound() : Ok(item);
+        if (item is null) return NotFound();
+        var offers = await copies.ForEventAsync(item.Id, item.OwnerId, cancellationToken);
+        var settings = await ProductPricing.GetSettingsAsync(db, cancellationToken);
+        return Ok(new
+        {
+            item.Id,
+            item.Name,
+            item.Description,
+            item.EventDate,
+            item.GuestCode,
+            item.GuestDiscountPercent,
+            item.photos,
+            // Copies of the owner's approved designs. Empty until the owner has approved one.
+            copies = offers.Select(offer => new
+            {
+                offer.SourceItemId,
+                productId = offer.Product.Id,
+                offer.Product.Name,
+                offer.Product.Type,
+                offer.Product.KindName,
+                offer.Product.Description,
+                offer.Product.Specification,
+                offer.Product.ImageUrl,
+                offer.Product.MinimumQuantity,
+                offer.Product.MaximumQuantity,
+                option = ProductPricing.ToResponses(offer.Product, settings, DateTime.UtcNow).Single(option => option.Key == offer.Option.Key)
+            })
+        });
     }
 
     private static DateTime AsUtc(DateTime value) =>

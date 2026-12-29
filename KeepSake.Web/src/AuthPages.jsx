@@ -58,8 +58,8 @@ export function LoginPage() {
 
 export function RegisterPage() {
   useSkipWhenSignedIn();
-  const { busy, error, submit } = useSubmit(async ({ fullName, email, password, role }) => {
-    const session = saveSession(await apiRequest("/api/v1/auth/register", { method: "POST", body: JSON.stringify({ fullName, email: email.trim(), password, role }) }));
+  const { busy, error, submit } = useSubmit(async ({ fullName, email, password }) => {
+    const session = saveSession(await apiRequest("/api/v1/auth/register", { method: "POST", body: JSON.stringify({ fullName, email: email.trim(), password }) }));
     window.location.assign(destinationFor(session, query().get("next")));
   });
   return <AuthCard kicker="YOUR KEEPSAKES IN ONE PLACE" title="Create an account." intro="Follow your orders, pay a balance and approve your proofs. Use the email address you ordered with.">
@@ -68,10 +68,6 @@ export function RegisterPage() {
       <label>Full name<input name="fullName" autoComplete="name" maxLength="200" required autoFocus /></label>
       <label>Email address<input name="email" type="email" autoComplete="username" maxLength="254" required /></label>
       <PasswordField />
-      <fieldset><legend>I am</legend>
-        <label><input type="radio" name="role" value="Owner" defaultChecked /> Celebrating my own event or trip</label>
-        <label><input type="radio" name="role" value="Guest" /> A guest ordering a keepsake</label>
-      </fieldset>
       <button className="store-button" disabled={busy}>{busy ? "Creating your account…" : "Create account"}</button>
     </form>
     <p className="auth-links"><a href={withNext("/login")}>I already have an account</a></p>
@@ -100,17 +96,19 @@ export function ForgotPasswordPage() {
 
 export function ResetPasswordPage() {
   const invited = query().get("invite") === "1";
-  const [done, setDone] = useState(false);
+  const email = query().get("email");
   const { busy, error, submit } = useSubmit(async ({ password }) => {
-    await apiRequest("/api/v1/auth/reset-password", { method: "POST", body: JSON.stringify({ email: query().get("email"), token: query().get("token"), password }) });
-    setDone(true);
+    await apiRequest("/api/v1/auth/reset-password", { method: "POST", body: JSON.stringify({ email, token: query().get("token"), password }) });
+    // They just chose this password, so there is no need to type it again.
+    const session = saveSession(await apiRequest("/api/v1/auth/login", { method: "POST", body: JSON.stringify({ email, password }) }));
+    window.location.assign(destinationFor(session, query().get("next")));
   });
-  return <AuthCard kicker="ALMOST THERE" title={invited ? "Set your password." : "Choose a new password."} intro={invited && !done ? `You’ll sign in with ${query().get("email")}.` : ""}>
-    {done ? <><p className="auth-success" role="status">{invited ? "Your password is set." : "Your password was changed."}</p><a className="store-button" href="/login">Sign in</a></> : <form onSubmit={submit}>
+  return <AuthCard kicker="ALMOST THERE" title={invited ? "Set your password." : "Choose a new password."} intro={invited ? `You’ll sign in with ${email}.` : ""}>
+    <form onSubmit={submit}>
       <Alert>{error}</Alert>
       <PasswordField label={invited ? "Password" : "New password"} />
-      <button className="store-button" disabled={busy}>{busy ? "Saving…" : invited ? "Set password" : "Save new password"}</button>
-    </form>}
+      <button className="store-button" disabled={busy}>{busy ? "Saving…" : invited ? "Set password and continue" : "Save new password and sign in"}</button>
+    </form>
     <p className="auth-links"><a href="/forgot-password">Request another link</a></p>
   </AuthCard>;
 }

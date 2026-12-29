@@ -1,4 +1,3 @@
-using System.Security.Claims;
 using System.Text.Json;
 using KeepSake.API.Services;
 using KeepSake.Domain;
@@ -14,6 +13,7 @@ public sealed class PaymentsController(
     KeepSakeDbContext db,
     PaystackPaymentService paystack,
     NotificationService notifications,
+    OrderAccess access,
     IConfiguration configuration,
     ILogger<PaymentsController> logger) : ControllerBase
 {
@@ -30,28 +30,32 @@ public sealed class PaymentsController(
 
         var order = await db.Orders.Include(item => item.Payments).FirstOrDefaultAsync(item => item.Id == orderId, cancellationToken);
         if (order is null) return NotFound();
-        if (!CanAccessOrder(order, request.TrackingToken)) return NotFound();
+        if (!await access.CanOpenAsync(order, cancellationToken, request.TrackingToken)) return NotFound();
         if (order.Status == OrderStatus.Cancelled) return Conflict("Cancelled orders cannot be paid.");
 
         decimal amount;
         if (request.Purpose == PaymentPurpose.Deposit)
         {
-            if (order.Payments.Any(payment => payment.Purpose == PaymentPurpose.Deposit && payment.Status == PaymentStatus.Successful))
-                return Conflict("The deposit is already paid.");
+            if (OrderFlow.DepositPaid(order)) return Conflict("The deposit is already paid.");
             amount = order.DepositAmount;
         }
         else
         {
-            if (!order.Payments.Any(payment => payment.Purpose == PaymentPurpose.Deposit && payment.Status == PaymentStatus.Successful))
-                return Conflict("Pay the deposit before paying the balance.");
-            if (order.Payments.Any(payment => payment.Purpose == PaymentPurpose.Balance && payment.Status == PaymentStatus.Successful))
-                return Conflict("The balance is already paid.");
-            amount = order.BalanceAmount;
+            if (OrderFlow.BalancePaid(order)) return Conflict("The balance is already paid.");
+            if (order.Status != OrderStatus.BalanceDue || order.DeliveryCost is null)
+                return Conflict("The balance can be paid once your design is approved and we have added the delivery cost.");
+            amount = OrderFlow.BalanceToPay(order);
         }
         if (amount <= 0) return Conflict("There is no amount due for this payment.");
         var existingAttempt = order.Payments.FirstOrDefault(payment =>
             payment.Purpose == request.Purpose && payment.Status == PaymentStatus.Pending);
-        if (existingAttempt is not null)
+        if (existingAttempt is not null && existingAttempt.Amount != amount)
+        {
+            // The delivery cost was corrected after this attempt was started.
+            existingAttempt.Status = PaymentStatus.Failed;
+            await db.SaveChangesAsync(cancellationToken);
+        }
+        else if (existingAttempt is not null)
         {
             if (!string.IsNullOrWhiteSpace(existingAttempt.AuthorizationUrl))
                 return Ok(new { authorizationUrl = existingAttempt.AuthorizationUrl, reference = existingAttempt.Reference, amount = existingAttempt.Amount, currency = existingAttempt.Currency });
@@ -132,7 +136,7 @@ public sealed class PaymentsController(
         if (string.IsNullOrWhiteSpace(reference)) return BadRequest("A payment reference is required.");
         if (!paystack.IsConfigured)
             return Problem(statusCode: StatusCodes.Status503ServiceUnavailable, title: "Payment provider is not configured.");
-        var payment = await db.Payments.Include(item => item.Order!).ThenInclude(item => item.Items)
+        var payment = await db.Payments.Include(item => item.Order!).ThenInclude(item => item.Items).Include(item => item.Order!).ThenInclude(item => item.Payments)
             .FirstOrDefaultAsync(item => item.Reference == reference, cancellationToken);
         if (payment is null) return NotFound();
         try
@@ -179,7 +183,7 @@ public sealed class PaymentsController(
                 return BadRequest();
 
             var reference = refValue.GetString()!;
-            var payment = await db.Payments.Include(item => item.Order!).ThenInclude(item => item.Items)
+            var payment = await db.Payments.Include(item => item.Order!).ThenInclude(item => item.Items).Include(item => item.Order!).ThenInclude(item => item.Payments)
                 .FirstOrDefaultAsync(item => item.Reference == reference, cancellationToken);
             if (payment is null) return Ok();
             try
@@ -200,18 +204,10 @@ public sealed class PaymentsController(
     [HttpGet("receipt/{reference}")]
     public async Task<IActionResult> Receipt(string reference, [FromQuery] string? trackingToken, CancellationToken cancellationToken)
     {
-        var payment = await db.Payments.Include(item => item.Order!).ThenInclude(item => item.Items)
+        var payment = await db.Payments.Include(item => item.Order!).ThenInclude(item => item.Items).Include(item => item.Order!).ThenInclude(item => item.Payments)
             .FirstOrDefaultAsync(item => item.Reference == reference && item.Status == PaymentStatus.Successful, cancellationToken);
-        if (payment?.Order is null || !CanAccessOrder(payment.Order, trackingToken)) return NotFound();
+        if (payment?.Order is null || !await access.CanOpenAsync(payment.Order, cancellationToken, trackingToken)) return NotFound();
         return Ok(ToReceipt(payment));
-    }
-
-    private bool CanAccessOrder(Order order, string? trackingToken)
-    {
-        var userId = User.FindFirstValue(ClaimTypes.NameIdentifier);
-        if (!string.IsNullOrWhiteSpace(userId) && userId == order.CustomerId) return true;
-        if (string.IsNullOrWhiteSpace(trackingToken) || string.IsNullOrWhiteSpace(order.TrackingTokenHash)) return false;
-        return string.Equals(OrdersController.HashTrackingToken(trackingToken), order.TrackingTokenHash, StringComparison.Ordinal);
     }
 
     private async Task<PaymentReceipt?> ApplyVerificationAsync(Payment payment, PaystackVerification verification, CancellationToken cancellationToken)
@@ -247,14 +243,11 @@ public sealed class PaymentsController(
                     .SetProperty(item => item.Status, PaymentStatus.Successful)
                     .SetProperty(item => item.UpdatedAt, DateTime.UtcNow)
                     .SetProperty(item => item.ProviderPayload, payload), cancellationToken);
-            payment = await db.Payments.Include(item => item.Order!).ThenInclude(item => item.Items).FirstAsync(item => item.Id == payment.Id, cancellationToken);
+            payment = await db.Payments.Include(item => item.Order!).ThenInclude(item => item.Items).Include(item => item.Order!).ThenInclude(item => item.Payments).FirstAsync(item => item.Id == payment.Id, cancellationToken);
             if (claimed == 0) return;
             var order = payment.Order ?? throw new InvalidOperationException("The payment has no linked order.");
-            if (payment.Purpose == PaymentPurpose.Deposit && order.Status == OrderStatus.PendingDeposit)
-                order.Status = OrderStatus.DepositPaid;
-            else if (payment.Purpose == PaymentPurpose.Balance &&
-                     order.Status is OrderStatus.PendingDeposit or OrderStatus.DepositPaid or OrderStatus.BalancePending)
-                order.Status = OrderStatus.Paid;
+            await db.Entry(order).Collection(item => item.Proofs).LoadAsync(cancellationToken);
+            OrderFlow.Settle(order, await db.TravelBooks.AsNoTracking().FirstOrDefaultAsync(book => book.OrderId == order.Id, cancellationToken));
             order.UpdatedAt = DateTime.UtcNow;
             await notifications.PaymentReceivedAsync(order, payment, cancellationToken);
             await db.SaveChangesAsync(cancellationToken);

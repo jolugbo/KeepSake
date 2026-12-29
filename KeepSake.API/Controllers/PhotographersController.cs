@@ -33,6 +33,7 @@ public sealed class PhotographersController(
     [HttpGet("events/{id:guid}")]
     public Task<IActionResult> ListForEvent(Guid id, CancellationToken token) => ListAsync(id, null, token);
 
+    [AllowAnonymous]
     [HttpGet("orders/{id:guid}")]
     public Task<IActionResult> ListForOrder(Guid id, CancellationToken token) => ListAsync(null, id, token);
 
@@ -41,10 +42,12 @@ public sealed class PhotographersController(
     public Task<IActionResult> InviteToEvent(Guid id, InviteRequest request, CancellationToken token) => InviteAsync(id, null, request, token);
 
     /// <summary>Creates a link for one order's photos. The token is only returned here; it cannot be read again later.</summary>
+    [AllowAnonymous]
     [HttpPost("orders/{id:guid}")]
     public Task<IActionResult> InviteToOrder(Guid id, InviteRequest request, CancellationToken token) => InviteAsync(null, id, request, token);
 
     /// <summary>Turns a link off. Photos already uploaded with it stay.</summary>
+    [AllowAnonymous]
     [HttpDelete("{id:guid}")]
     public async Task<IActionResult> Revoke(Guid id, CancellationToken token)
     {
@@ -138,7 +141,7 @@ public sealed class PhotographersController(
             OrderId = orderId,
             PhotographerName = name,
             Email = email,
-            TokenHash = OrdersController.HashTrackingToken(uploadToken),
+            TokenHash = OrderAccess.Hash(uploadToken),
             ExpiresAt = start.AddDays(LinkDays)
         };
         db.PhotographerInvites.Add(invite);
@@ -154,7 +157,7 @@ public sealed class PhotographersController(
     private async Task<Target?> FindAsync(string? uploadToken, CancellationToken token)
     {
         if (uploadToken?.Length != 64) return null;
-        var hash = OrdersController.HashTrackingToken(uploadToken);
+        var hash = OrderAccess.Hash(uploadToken);
         var invite = await db.PhotographerInvites.AsNoTracking()
             .FirstOrDefaultAsync(x => x.TokenHash == hash && x.RevokedAt == null && x.ExpiresAt > DateTime.UtcNow, token);
         if (invite is null) return null;

@@ -18,11 +18,15 @@ public sealed class ProofsController(
 {
     private const long MaxProofBytes = 50 * 1024 * 1024;
     public sealed record ProofDecision(bool Approved, string? Comment, bool CheckedDetails = false);
+    public sealed record ReopenRequest(string? Reason);
 
     private string UserId => User.FindFirstValue(ClaimTypes.NameIdentifier) ?? "";
     private bool IsAdmin => User.IsInRole("SuperAdmin") || User.IsInRole("Admin");
     private bool IsAssignedDesigner(Order order) => User.IsInRole("Designer") && order.DesignerId == UserId;
     private bool CanView(Order order) => IsAdmin || order.CustomerId == UserId || IsAssignedDesigner(order);
+
+    private Task<TravelBook?> FindBookAsync(Guid orderId, CancellationToken token) =>
+        db.TravelBooks.AsNoTracking().FirstOrDefaultAsync(book => book.OrderId == orderId, token);
 
     /// <summary>The signed-in designer's jobs. Customer contact and delivery details are left out.</summary>
     [HttpGet("jobs")]
@@ -32,7 +36,10 @@ public sealed class ProofsController(
         var userId = UserId;
         var orders = await db.Orders.AsNoTracking().AsSplitQuery().Include(x => x.Items).Include(x => x.Proofs)
             .Where(x => x.DesignerId == userId && x.Status != OrderStatus.Cancelled)
-            .OrderBy(x => x.EventDate ?? DateTime.MaxValue).ThenBy(x => x.CreatedAt).ToListAsync(cancellationToken);
+            .OrderBy(x => x.CreatedAt).ToListAsync(cancellationToken);
+        var eventIds = orders.Select(order => order.EventId).ToArray();
+        var deadlines = await db.Events.AsNoTracking().Where(item => eventIds.Contains(item.Id) && item.ProofDeadline != null)
+            .ToDictionaryAsync(item => item.Id, item => item.ProofDeadline, cancellationToken);
         var photos = new Dictionary<Guid, List<Photo>>();
         foreach (var order in orders) photos[order.Id] = await library.ForOrderAsync(order, cancellationToken);
         return Ok(orders.Select(order => new
@@ -42,9 +49,18 @@ public sealed class ProofsController(
             order.CustomerName,
             order.EventName,
             order.EventDate,
+            proofDeadline = order.EventId is { } eventId ? deadlines.GetValueOrDefault(eventId) : null,
             status = order.Status.ToString(),
-            items = order.Items.Select(item => new { item.ProductName, item.Quantity, options = System.Text.Json.JsonSerializer.Deserialize<System.Text.Json.JsonElement>(item.OptionsJson) }),
-            proofs = order.Proofs.OrderByDescending(proof => proof.RevisionNumber).Select(ToResponse),
+            canUpload = OrderFlow.IsBeingDesigned(order),
+            waitingForContent = order.Status == OrderStatus.WaitingForContent,
+            items = order.Items.Where(item => item.DesignKind == DesignKind.Designer).OrderBy(item => item.CreatedAt).Select(item => new
+            {
+                item.Id,
+                item.ProductName,
+                item.Quantity,
+                options = OrderViews.Options(item),
+                proofs = OrderFlow.ProofsFor(order, item).Select(ToResponse)
+            }),
             order.ContentText,
             photos = photos[order.Id].Select(PhotoLibrary.ToResponse)
         }));
@@ -76,12 +92,16 @@ public sealed class ProofsController(
     [Authorize(Roles = "SuperAdmin,Admin,Designer")]
     [RequestSizeLimit(MaxProofBytes + 1024 * 1024)]
     [Consumes("multipart/form-data")]
-    public async Task<IActionResult> Upload(Guid orderId, IFormFile? uploadFile, [FromForm] string? note, CancellationToken cancellationToken)
+    public async Task<IActionResult> Upload(Guid orderId, IFormFile? uploadFile, [FromForm] string? note, [FromForm] Guid? itemId, CancellationToken cancellationToken)
     {
-        var order = await db.Orders.Include(x => x.Proofs).FirstOrDefaultAsync(x => x.Id == orderId, cancellationToken);
+        var order = await OrdersController.WithDetails(db.Orders).FirstOrDefaultAsync(x => x.Id == orderId, cancellationToken);
         if (order is null || !(IsAdmin || IsAssignedDesigner(order))) return NotFound();
-        if (order.Status is OrderStatus.Cancelled or OrderStatus.PendingDeposit) return Conflict("Proofs need an active order with a paid deposit.");
-        if (order.Proofs.Any(x => x.Status == ProofStatus.Approved)) return Conflict("The customer has already approved a proof for this order.");
+        var designed = order.Items.Where(x => x.DesignKind == DesignKind.Designer).ToArray();
+        var item = itemId is null && designed.Length == 1 ? designed[0] : designed.FirstOrDefault(x => x.Id == itemId);
+        if (item is null) return BadRequest("Choose the product this proof is for.");
+        var earlier = OrderFlow.ProofsFor(order, item).ToArray();
+        if (earlier.FirstOrDefault()?.Status == ProofStatus.Approved) return Conflict($"The customer has already approved the {item.ProductName}.");
+        if (!OrderFlow.IsBeingDesigned(order)) return Conflict("Proofs need an active order with a paid deposit.");
         if (uploadFile is null || uploadFile.Length == 0) return BadRequest("Choose a proof file.");
         if (uploadFile.Length > MaxProofBytes) return BadRequest("Proof files must be 50 MB or smaller.");
         if (note?.Length > 2000) return BadRequest("Keep the note under 2,000 characters.");
@@ -93,14 +113,16 @@ public sealed class ProofsController(
         var proof = new Proof
         {
             OrderId = orderId,
-            RevisionNumber = order.Proofs.Select(x => x.RevisionNumber).DefaultIfEmpty(0).Max() + 1,
+            OrderItemId = item.Id,
+            RevisionNumber = (earlier.FirstOrDefault()?.RevisionNumber ?? 0) + 1,
             FileUrl = await storage.SaveAsync(content, extension, cancellationToken),
             FileName = name.Length > 200 ? name[..200] : name,
             DesignerNote = string.IsNullOrWhiteSpace(note) ? null : note.Trim(),
             DesignerId = UserId
         };
         db.Proofs.Add(proof);
-        notifications.ProofReady(order, proof);
+        OrderFlow.Settle(order, await FindBookAsync(orderId, cancellationToken));
+        notifications.ProofReady(order, item, proof);
         await db.SaveChangesAsync(cancellationToken);
         return Created($"/api/v1/proofs/{proof.Id}", ToResponse(proof));
     }
@@ -110,10 +132,11 @@ public sealed class ProofsController(
     public async Task<IActionResult> Decide(Guid id, ProofDecision decision, CancellationToken cancellationToken)
     {
         var proof = await db.Proofs.FirstOrDefaultAsync(x => x.Id == id, cancellationToken);
-        var order = proof is null ? null : await db.Orders.Include(x => x.Proofs).FirstOrDefaultAsync(x => x.Id == proof.OrderId, cancellationToken);
+        var order = proof is null ? null : await OrdersController.WithDetails(db.Orders).FirstOrDefaultAsync(x => x.Id == proof.OrderId, cancellationToken);
         if (order is null || order.CustomerId != UserId) return NotFound();
+        if (OrderFlow.IsClosed(order)) return Conflict("This order is closed.");
         if (proof!.Status != ProofStatus.Uploaded) return Conflict("You have already answered this proof.");
-        if (order.Proofs.Any(x => x.RevisionNumber > proof.RevisionNumber)) return Conflict("A newer proof is available. Please review that one.");
+        if (order.Proofs.Any(x => x.OrderItemId == proof.OrderItemId && x.RevisionNumber > proof.RevisionNumber)) return Conflict("A newer proof is available. Please review that one.");
         var comment = decision.Comment?.Trim();
         if (comment?.Length > 2000) return BadRequest("Keep the comment under 2,000 characters.");
         if (!decision.Approved && string.IsNullOrWhiteSpace(comment)) return BadRequest("Tell the designer what to change.");
@@ -124,9 +147,35 @@ public sealed class ProofsController(
         proof.Status = status;
         proof.GeneralComment = string.IsNullOrWhiteSpace(comment) ? null : comment;
         proof.DecidedAt = proof.UpdatedAt = DateTime.UtcNow;
+        OrderFlow.Settle(order, await FindBookAsync(order.Id, cancellationToken));
+        var item = order.Items.First(x => x.Id == proof.OrderItemId);
         var designerId = order.DesignerId ?? proof.DesignerId;
         var designer = await db.Users.FirstOrDefaultAsync(x => x.Id == designerId, cancellationToken);
-        await notifications.ProofDecidedAsync(order, proof, designer, cancellationToken);
+        await notifications.ProofDecidedAsync(order, item, proof, designer, cancellationToken);
+        await db.SaveChangesAsync(cancellationToken);
+        return Ok(ToResponse(proof));
+    }
+
+    /// <summary>Takes back an approval before printing, when a mistake is found late. The designer then sends a new proof.</summary>
+    [HttpPost("{id:guid}/reopen")]
+    [Authorize(Roles = "SuperAdmin,Admin")]
+    public async Task<IActionResult> Reopen(Guid id, ReopenRequest request, CancellationToken cancellationToken)
+    {
+        var proof = await db.Proofs.FirstOrDefaultAsync(x => x.Id == id, cancellationToken);
+        var order = proof is null ? null : await OrdersController.WithDetails(db.Orders).FirstOrDefaultAsync(x => x.Id == proof.OrderId, cancellationToken);
+        if (order is null) return NotFound();
+        if (proof!.Status != ProofStatus.Approved) return Conflict("Only an approved proof can be reopened.");
+        if (!OrderFlow.IsBeingDesigned(order) && order.Status is not (OrderStatus.BalanceDue or OrderStatus.ReadyToPrint))
+            return Conflict("This order is already being printed.");
+        var reason = request.Reason?.Trim();
+        if (string.IsNullOrEmpty(reason) || reason.Length > 1000) return BadRequest("Say what has to change, in up to 1,000 characters.");
+        proof.Status = ProofStatus.RevisionRequested;
+        proof.GeneralComment = $"Reopened by DearMemory: {reason}";
+        proof.UpdatedAt = DateTime.UtcNow;
+        OrderFlow.Settle(order, await FindBookAsync(order.Id, cancellationToken));
+        var item = order.Items.First(x => x.Id == proof.OrderItemId);
+        var designer = await db.Users.FirstOrDefaultAsync(x => x.Id == (order.DesignerId ?? proof.DesignerId), cancellationToken);
+        await notifications.ProofDecidedAsync(order, item, proof, designer, cancellationToken);
         await db.SaveChangesAsync(cancellationToken);
         return Ok(ToResponse(proof));
     }
@@ -145,6 +194,7 @@ public sealed class ProofsController(
     internal static object ToResponse(Proof proof) => new
     {
         proof.Id,
+        itemId = proof.OrderItemId,
         proof.RevisionNumber,
         status = proof.Status.ToString(),
         proof.DesignerNote,

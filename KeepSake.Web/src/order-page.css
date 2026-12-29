@@ -1,0 +1,36 @@
+.order-progress { margin:0 0 26px; }
+.order-progress-short { display:none; margin:0 0 10px; font-size:15px; font-weight:600; color:var(--brand-navy); }
+.order-progress ol { display:flex; margin:0; padding:0; list-style:none; }
+.order-progress li { position:relative; flex:1; display:grid; justify-items:start; gap:9px; padding-right:10px; color:var(--brand-ash); font-size:14px; line-height:1.35; }
+.order-progress li::after { content:""; position:absolute; top:12px; left:26px; right:0; height:2px; background:var(--store-line); }
+.order-progress li:last-child::after { display:none; }
+.order-progress li.done::after { background:var(--brand-navy); }
+.order-progress i { position:relative; z-index:1; display:grid; place-items:center; width:26px; height:26px; border:2px solid var(--store-line); border-radius:50%; background:#fff; color:#fff; font-size:13px; font-style:normal; }
+.order-progress .done i { border-color:var(--brand-navy); background:var(--brand-navy); }
+.order-progress .current i { border-color:var(--brand-plum); box-shadow:inset 0 0 0 5px #fff; background:var(--brand-plum); }
+.order-progress .current { color:var(--brand-plum); font-weight:600; }
+.order-progress .done { color:var(--brand-navy); }
+.order-next.is-yours { border-color:var(--brand-plum); border-width:2px; }
+.order-next .order-next-label { margin:0; color:var(--brand-plum); font-size:14px; font-weight:600; }
+.order-next>p { margin:0; max-width:62ch; font-size:16px; line-height:1.6; }
+.order-next>.store-button,.order-sign-in .store-button { justify-self:start; }
+.order-sign-in { display:grid; gap:14px; }
+.order-page .account-card>.account-button { justify-self:start; }
+.content-done { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:14px 24px; padding:18px; background:var(--brand-lilac-mist); border-radius:4px; }
+.content-done p { margin:4px 0 0; }
+.content-intake form .account-button { justify-self:start; }
+.order-row { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:12px 20px; }
+.order-row p { margin:0; font-size:15px; }
+@media(max-width:760px) {
+  .order-progress-short { display:block; }
+  .order-progress li { padding:0; }
+  .order-progress li span { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
+  .order-next>.store-button,.order-sign-in .store-button,.content-done .store-button { width:100%; }
+}
+.event-share { display:flex; flex-wrap:wrap; gap:18px 26px; align-items:flex-start; }
+.event-share>img { width:170px; height:170px; border:1px solid var(--store-line); }
+.event-share>div { flex:1 1 280px; display:grid; gap:12px; min-width:0; }
+.job-group>h2 { margin:26px 0 12px; font-size:22px; }
+.job-group>h2 span { color:var(--store-muted); font-weight:400; }
+.job-product { display:grid; gap:14px; padding-top:18px; border-top:1px solid var(--store-line); }
+.job-late { color:#a33f31; font-weight:600; }

@@ -90,3 +90,5 @@
   .guest-footer > span { display:none; }
 }
 @media(prefers-reduced-motion:reduce) { .guest-event-shell *, .guest-event-shell *::before,.guest-event-shell *::after { scroll-behavior:auto!important; transition:none!important; animation:none!important; } }
+.guest-actions { display:flex; flex-wrap:wrap; gap:12px; }
+.guest-button.is-quiet { background:transparent; color:var(--brand-plum)!important; box-shadow:inset 0 0 0 1px currentColor; }

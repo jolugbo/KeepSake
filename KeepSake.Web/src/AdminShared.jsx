@@ -5,3 +5,10 @@ export const titleCase = (value) => String(value || "").replace(/([a-z])([A-Z])/
 export function PageTitle({ eyebrow, title, description, action }) {
   return <div className="admin-page-title"><div><p>{eyebrow}</p><h1>{title}</h1>{description && <span>{description}</span>}</div>{action}</div>;
 }
+
+export function StatusBadge({ value, label }) {
+  const klass = ["Completed", "Published", "Approved", "ReadyToPrint", "Sent"].includes(value) ? "positive"
+    : ["Cancelled", "Rejected"].includes(value) ? "danger"
+      : ["WaitingForContent", "InDesign", "ProofReview", "BalanceDue", "Printing"].includes(value) ? "accent" : "neutral";
+  return <span className={`status-chip ${klass}`}>{label || titleCase(value)}</span>;
+}

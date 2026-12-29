@@ -96,6 +96,10 @@ try
     builder.Services.AddSingleton<ProofStorage>();
     builder.Services.AddSingleton<LocalPhotoStorage>();
     builder.Services.AddSingleton<PrivatePhotoStorage>();
+    builder.Services.AddHttpContextAccessor();
+    builder.Services.AddScoped<OrderAccess>();
+    builder.Services.AddScoped<CustomerAccounts>();
+    builder.Services.AddScoped<EventCopies>();
     builder.Services.AddScoped<PhotoLibrary>();
     builder.Services.AddScoped<PhotoIntake>();
     builder.Services.AddHttpClient<PaystackPaymentService>();
@@ -136,9 +140,10 @@ try
                 $"{policy}:{httpContext.Connection.RemoteIpAddress}",
                 _ => new FixedWindowRateLimiterOptions { PermitLimit = limit, Window = TimeSpan.FromMinutes(minutes), QueueLimit = 0 }));
         // Guests at a venue usually share one internet address, so these limits are per venue, not per person.
-        PerAddress("guest-photo-upload", 120, 10);
+        PerAddress("guest-photo-upload", 600, 10);
         PerAddress("travel-book-upload", 200, 10);
         PerAddress("photographer-upload", 1200, 10);
+        PerAddress("order-upload", 1200, 10);
         PerAddress("account", builder.Configuration.GetValue("RateLimits:AccountRequestsPer5Minutes", 20), 5);
     });
     builder.Services.AddCors(options =>

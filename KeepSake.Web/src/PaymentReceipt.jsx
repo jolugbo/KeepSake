@@ -17,7 +17,7 @@ export default function PaymentReceipt({ receipt, orderHref }) {
       </header>
       <div className="receipt-body">
         <h1>Thank you, {receipt.customerName}.</h1>
-        <p className="receipt-intro">{paidInFull ? "Your order is now paid in full." : "Your deposit is confirmed and we can start on your order."}</p>
+        <p className="receipt-intro">{paidInFull ? "Your order is now paid in full." : receipt.purpose === "Deposit" ? "Your deposit is confirmed." : "We received your payment."}</p>
         <div className="receipt-amount">
           <div><span>{PAYMENT_NAMES[receipt.purpose] || "Payment"} paid</span><strong>{money(receipt.amount)}</strong></div>
           <span className="receipt-paid">✓ Confirmed</span>
@@ -28,6 +28,7 @@ export default function PaymentReceipt({ receipt, orderHref }) {
         </li>)}</ul>
         <dl className="receipt-totals">
           {receipt.discountAmount > 0 && <div><dt>Event discount</dt><dd>−{money(receipt.discountAmount)}</dd></div>}
+          {receipt.deliveryCost > 0 && <div><dt>Delivery</dt><dd>{money(receipt.deliveryCost)}</dd></div>}
           <div><dt>Order total</dt><dd>{money(receipt.orderTotal)}</dd></div>
           {receipt.paidEarlier > 0 && <div><dt>Paid earlier</dt><dd>−{money(receipt.paidEarlier)}</dd></div>}
           <div><dt>This payment</dt><dd>−{money(receipt.amount)}</dd></div>
@@ -39,8 +40,8 @@ export default function PaymentReceipt({ receipt, orderHref }) {
           <div className="receipt-reference"><dt>Receipt reference</dt><dd>{receipt.reference}</dd></div>
         </dl>
       </div>
-      <footer className="receipt-footer"><p>For all the days you want to keep.</p><span>Prices include VAT. Delivery is charged separately.</span></footer>
+      <footer className="receipt-footer"><p>For all the days you want to keep.</p><span>{receipt.purpose === "Deposit" ? "Prices include VAT. Delivery is added to the balance." : "Prices include VAT."}</span></footer>
     </article>
-    <div className="receipt-actions"><button className="store-button" type="button" onClick={() => window.print()}>Print or save as PDF</button><a href={orderHref}>See your order</a></div>
+    <div className="receipt-actions"><a className="store-button" href={orderHref}>{receipt.purpose === "Deposit" ? "Continue to your order" : "See your order"}</a><button className="account-button" type="button" onClick={() => window.print()}>Print or save as PDF</button></div>
   </>;
 }

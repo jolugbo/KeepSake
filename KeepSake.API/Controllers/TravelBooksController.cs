@@ -1,4 +1,3 @@
-using System.Security.Claims;
 using System.Text.Json;
 using KeepSake.API.Services;
 using KeepSake.Domain;
@@ -15,6 +14,9 @@ namespace KeepSake.API.Controllers;
 public sealed class TravelBooksController(
     KeepSakeDbContext db,
     LocalPhotoStorage storage,
+    PrivatePhotoStorage privateStorage,
+    PhotoLibrary library,
+    OrderAccess access,
     NotificationService notifications) : ControllerBase
 {
     private const int MinimumPageCount = 8;
@@ -147,27 +149,37 @@ public sealed class TravelBooksController(
         return Ok(new { page.Id, page.PageNumber, page.UpdatedAt });
     }
 
+    /// <summary>Every photo the customer can use: those sent with the order, and their event's library.</summary>
     [AllowAnonymous]
-    [HttpGet("{id:guid}/event-photos")]
-    public async Task<IActionResult> GetEventPhotos(Guid id, [FromQuery] string? trackingToken, CancellationToken cancellationToken)
+    [HttpGet("{id:guid}/library")]
+    public async Task<IActionResult> GetLibrary(Guid id, [FromQuery] string? trackingToken, CancellationToken cancellationToken)
     {
-        var book = await db.TravelBooks.FirstOrDefaultAsync(x => x.Id == id, cancellationToken);
-        if (book is null) return NotFound();
-        var order = await db.Orders.FirstOrDefaultAsync(x => x.Id == book.OrderId, cancellationToken);
-        if (order is null || !await CanAccessAsync(order, trackingToken, cancellationToken)) return NotFound();
-        if (order.EventId is null) return Ok(Array.Empty<object>());
-        var photos = await db.Photos.AsNoTracking()
-            .Where(photo => photo.EventId == order.EventId && photo.Status == PhotoStatus.Approved && !photo.IsPrivate)
-            .OrderByDescending(photo => photo.CreatedAt)
-            .Select(photo => new { photo.Id, photo.FileName, photo.FileUrl })
-            .ToListAsync(cancellationToken);
-        return Ok(photos);
+        var order = await FindOrderAsync(id, trackingToken, cancellationToken);
+        return order is null ? NotFound() : Ok((await LibraryAsync(order, cancellationToken)).Select(PhotoLibrary.ToResponse));
+    }
+
+    /// <summary>
+    /// Copies a photo into the book's own picture folder, like a photo uploaded in the editor, and returns its address.
+    /// The page design keeps that address, so the book still opens and prints if the photo is deleted from the library.
+    /// </summary>
+    [AllowAnonymous]
+    [HttpPost("{id:guid}/library/{photoId:guid}")]
+    public async Task<IActionResult> UseLibraryPhoto(Guid id, Guid photoId, [FromQuery] string? trackingToken, CancellationToken cancellationToken)
+    {
+        var order = await FindOrderAsync(id, trackingToken, cancellationToken);
+        var photo = order is null ? null : (await LibraryAsync(order, cancellationToken)).FirstOrDefault(item => item.Id == photoId);
+        if (photo is null) return NotFound("This photo is no longer in your library.");
+        var fileName = photo.EditedFile ?? (photo.IsPrivate ? photo.FileUrl : null);
+        if (fileName is null) return Ok(new { photo.FileUrl, photo.FileName });
+        await using var content = privateStorage.Open(fileName);
+        if (content is null) return NotFound("This photo file is no longer available.");
+        return Ok(new { fileUrl = await storage.SaveAsync(content, Path.GetExtension(fileName), cancellationToken), photo.FileName });
     }
 
     [AllowAnonymous]
     [HttpPost("{id:guid}/photos")]
     [EnableRateLimiting("travel-book-upload")]
-    [RequestSizeLimit(10 * 1024 * 1024)]
+    [RequestSizeLimit(PhotoIntake.MaxRequestBytes)]
     [Consumes("multipart/form-data")]
     public async Task<IActionResult> UploadPhoto(Guid id, IFormFile? uploadFile,
         [FromForm] string? trackingToken, CancellationToken cancellationToken)
@@ -176,7 +188,7 @@ public sealed class TravelBooksController(
         if (book is null || !await CanEditAsync(book, trackingToken, cancellationToken)) return NotFound();
         if (book.Status != TravelBookStatus.Draft) return Conflict("This book has been submitted for printing.");
         if (uploadFile is null || uploadFile.Length == 0) return BadRequest("Select an image to upload.");
-        if (uploadFile.Length > 8 * 1024 * 1024) return BadRequest("Images must be 8 MB or smaller.");
+        if (uploadFile.Length > PhotoIntake.MaxPhotoBytes) return BadRequest("Photos must be 50 MB or smaller.");
 
         var extension = await UploadedFileType.DetectAsync(uploadFile, false, cancellationToken);
         if (extension is null) return BadRequest("Upload a valid JPEG, PNG, or WebP image.");
@@ -192,13 +204,8 @@ public sealed class TravelBooksController(
         var book = await db.TravelBooks.Include(x => x.Pages).FirstOrDefaultAsync(x => x.Id == id, cancellationToken);
         if (book is null || !await CanEditAsync(book, trackingToken, cancellationToken)) return NotFound();
         if (book.Status == TravelBookStatus.SubmittedForPrint) return Ok(book);
-        var order = await db.Orders.AsNoTracking().FirstAsync(x => x.Id == book.OrderId, cancellationToken);
-        if (order.BalanceAmount > 0 && !await db.Payments.AnyAsync(payment =>
-                payment.OrderId == order.Id &&
-                payment.Purpose == PaymentPurpose.Balance &&
-                payment.Status == PaymentStatus.Successful,
-                cancellationToken))
-            return Conflict("Pay the remaining order balance before submitting this book for hardcopy printing.");
+        var order = await OrdersController.WithDetails(db.Orders).FirstAsync(x => x.Id == book.OrderId, cancellationToken);
+        if (!OrderFlow.IsBeingDesigned(order)) return Conflict("This order is not open for design.");
         var savedPages = book.Pages.Select(page => page.PageNumber).ToHashSet();
         var missingPages = Enumerable.Range(1, book.PageCount).Where(page => !savedPages.Contains(page)).ToArray();
         if (missingPages.Length > 0) return BadRequest(new { message = "Save every page before submitting.", missingPages });
@@ -213,9 +220,25 @@ public sealed class TravelBooksController(
         book.Status = TravelBookStatus.SubmittedForPrint;
         book.SubmittedAt = DateTime.UtcNow;
         book.UpdatedAt = DateTime.UtcNow;
+        // The balance comes after the design, like for every other product.
+        OrderFlow.Settle(order, book);
         await notifications.TravelBookSubmittedAsync(order, book, cancellationToken);
         await db.SaveChangesAsync(cancellationToken);
         return Ok(book);
+    }
+
+    private async Task<Order?> FindOrderAsync(Guid bookId, string? trackingToken, CancellationToken cancellationToken)
+    {
+        var order = await db.Orders.AsNoTracking().FirstOrDefaultAsync(x => db.TravelBooks.Any(book => book.Id == bookId && book.OrderId == x.Id), cancellationToken);
+        return order is not null && await CanAccessAsync(order, trackingToken, cancellationToken) ? order : null;
+    }
+
+    private async Task<List<Photo>> LibraryAsync(Order order, CancellationToken cancellationToken)
+    {
+        var photos = await library.ForOrderAsync(order, cancellationToken);
+        // The event library's private photos need a sign-in. The order's private link only covers the order.
+        if (!access.IsCustomer(order)) photos.RemoveAll(photo => photo.IsPrivate && photo.OrderId != order.Id);
+        return photos;
     }
 
     private async Task<bool> CanEditAsync(TravelBook book, string? trackingToken, CancellationToken cancellationToken)
@@ -224,17 +247,8 @@ public sealed class TravelBooksController(
         return order is not null && await CanAccessAsync(order, trackingToken, cancellationToken);
     }
 
-    private Task<bool> CanAccessAsync(Order order, string? trackingToken, CancellationToken cancellationToken)
-    {
-        var userId = User.FindFirstValue(ClaimTypes.NameIdentifier);
-        var canAccess = !string.IsNullOrEmpty(userId) && userId == order.CustomerId;
-        if (!canAccess && !string.IsNullOrWhiteSpace(trackingToken) && !string.IsNullOrWhiteSpace(order.TrackingTokenHash))
-            canAccess = string.Equals(
-            OrdersController.HashTrackingToken(trackingToken),
-            order.TrackingTokenHash,
-            StringComparison.Ordinal);
-        return Task.FromResult(canAccess);
-    }
+    private Task<bool> CanAccessAsync(Order order, string? trackingToken, CancellationToken cancellationToken) =>
+        access.CanOpenAsync(order, cancellationToken, string.IsNullOrWhiteSpace(trackingToken) ? null : trackingToken);
 
     private static bool ValidPageCount(int pageCount) =>
         pageCount is >= MinimumPageCount and <= MaximumPageCount && pageCount % 4 == 0;

@@ -134,7 +134,7 @@
 @media(max-width:760px) {
   .store-header { min-height:64px; gap:15px; }
   .store-header nav { gap:13px; font-size:9px; }
-  .store-header nav a:nth-child(2) { display:none; }
+  .store-header nav a[href="/help"] { display:none; }
   .store-hero { grid-template-columns:1fr; gap:27px; padding-top:50px; }
   .store-hero img { height:310px; }
   .catalog-section { padding-top:15px; }

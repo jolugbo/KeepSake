@@ -23,7 +23,11 @@ public sealed class SiteSetting
 
 public enum EventStatus { Draft, Published, Completed, Cancelled }
 public enum ProductType { PreEventMagazine, PostEventMagazine, HardcoverPhotobook, TravelBook, Other }
-public enum OrderStatus { PendingDeposit, DepositPaid, BalancePending, Paid, InProduction, ReadyForPrint, Completed, Cancelled }
+/// <summary>Where an order is. The numbers are stored, so add new steps with care. OrderFlow holds the rules between them.</summary>
+public enum OrderStatus { WaitingForDeposit, WaitingForContent, InDesign, ProofReview, BalanceDue, ReadyToPrint, Printing, Sent, Completed, Cancelled }
+/// <summary>Who makes a product's design: our designer, the customer in the Travel Book editor, or nobody because it is a copy of an approved design.</summary>
+public enum DesignKind { Designer, Customer, Copy }
+public enum EnquiryKind { Quote, Question }
 public enum PaymentStatus { Pending, Successful, Failed, Refunded }
 public enum PaymentPurpose { Deposit, Balance, GuestOrder }
 public enum ProofStatus { Uploaded, Approved, RevisionRequested }
@@ -118,16 +122,22 @@ public sealed class Order : BaseEntity
     public string? DeliveryCountry { get; set; }
     public Guid? EventId { get; set; }
     public Event? Event { get; set; }
-    public OrderStatus Status { get; set; } = OrderStatus.PendingDeposit;
+    public OrderStatus Status { get; set; } = OrderStatus.WaitingForDeposit;
     public decimal Subtotal { get; set; }
     public decimal DiscountAmount { get; set; }
     public decimal TotalAmount { get; set; }
     public decimal DepositAmount { get; set; }
+    /// <summary>The unpaid half of the products. Delivery comes on top.</summary>
     public decimal BalanceAmount { get; set; }
+    /// <summary>Entered by an admin when the balance is requested. Empty until then.</summary>
+    public decimal? DeliveryCost { get; set; }
+    public DateTime? BalanceRequestedAt { get; set; }
     public bool GuestOrder { get; set; }
     public string? DesignerId { get; set; }
     /// <summary>Wording from the customer for the designer: their story, names, order of events and messages.</summary>
     public string? ContentText { get; set; }
+    /// <summary>When the customer said they had sent all their photos and text.</summary>
+    public DateTime? ContentSentAt { get; set; }
     public ICollection<OrderItem> Items { get; set; } = [];
     public ICollection<Payment> Payments { get; set; } = [];
     public ICollection<Proof> Proofs { get; set; } = [];
@@ -142,6 +152,29 @@ public sealed class OrderItem : BaseEntity
     public decimal UnitPrice { get; set; }
     public decimal LineTotal { get; set; }
     public string OptionsJson { get; set; } = "[]";
+    public DesignKind DesignKind { get; set; }
+    /// <summary>For a guest's copy: the event owner's order item whose approved design is printed again.</summary>
+    public Guid? SourceItemId { get; set; }
+}
+
+/// <summary>A private link to one order's page. Every order email carries its own, and only a hash is kept.</summary>
+public sealed class OrderLink : BaseEntity
+{
+    public Guid OrderId { get; set; }
+    public string TokenHash { get; set; } = string.Empty;
+}
+
+/// <summary>A quote request or a question sent from the website.</summary>
+public sealed class Enquiry : BaseEntity
+{
+    public EnquiryKind Kind { get; set; }
+    public string Name { get; set; } = string.Empty;
+    public string Email { get; set; } = string.Empty;
+    public string? Phone { get; set; }
+    public string? ProductName { get; set; }
+    public int? Quantity { get; set; }
+    public string? Message { get; set; }
+    public DateTime? AnsweredAt { get; set; }
 }
 
 public sealed class Payment : BaseEntity
@@ -200,9 +233,11 @@ public sealed class PhotographerInvite : BaseEntity
     public DateTime? RevokedAt { get; set; }
 }
 
+/// <summary>One version of the design of one product in an order.</summary>
 public sealed class Proof : BaseEntity
 {
     public Guid OrderId { get; set; }
+    public Guid? OrderItemId { get; set; }
     public int RevisionNumber { get; set; }
     public string FileUrl { get; set; } = string.Empty;
     public string? DesignerNote { get; set; }

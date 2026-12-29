@@ -114,9 +114,9 @@ BEGIN
         ("Id", "OrderNumber", "CustomerId", "EventId", "Status", "Subtotal", "DiscountAmount",
          "TotalAmount", "DepositAmount", "BalanceAmount", "GuestOrder", "CreatedAt", "UpdatedAt")
     VALUES
-        (order_deposit, 'KS-SAMPLE-2026-000001', owner_id, event_wedding, 1, 75000.00, 0.00,
+        (order_deposit, 'KS-SAMPLE-2026-000001', owner_id, event_wedding, 3, 75000.00, 0.00,
          75000.00, 37500.00, 37500.00, false, now(), NULL),
-        (order_completed, 'KS-SAMPLE-2026-000002', owner_id, event_birthday, 6, 85000.00, 8500.00,
+        (order_completed, 'KS-SAMPLE-2026-000002', owner_id, event_birthday, 8, 85000.00, 8500.00,
          76500.00, 38250.00, 38250.00, true, now() - interval '14 days', NULL)
     ON CONFLICT ("Id") DO UPDATE SET
         "OrderNumber" = EXCLUDED."OrderNumber",
@@ -132,12 +132,12 @@ BEGIN
         "UpdatedAt" = now();
 
     INSERT INTO "OrderItems"
-        ("Id", "OrderId", "ProductId", "ProductName", "Quantity", "UnitPrice", "LineTotal", "CreatedAt", "UpdatedAt")
+        ("Id", "OrderId", "ProductId", "ProductName", "Quantity", "UnitPrice", "LineTotal", "OptionsJson", "DesignKind", "CreatedAt", "UpdatedAt")
     VALUES
-        ('31000000-0000-0000-0000-000000000001', order_deposit, product_pre, 'Pre-Event Magazine', 1, 25000.00, 25000.00, now(), NULL),
-        ('31000000-0000-0000-0000-000000000002', order_deposit, product_photo, 'Hardcover Event Photobook', 1, 50000.00, 50000.00, now(), NULL),
-        ('31000000-0000-0000-0000-000000000003', order_completed, product_post, 'Post-Event Magazine', 1, 30000.00, 30000.00, now(), NULL),
-        ('31000000-0000-0000-0000-000000000004', order_completed, product_travel, 'Travel Book', 1, 55000.00, 55000.00, now(), NULL)
+        ('31000000-0000-0000-0000-000000000001', order_deposit, product_pre, 'Pre-Event Magazine', 1, 25000.00, 25000.00, '[]', 0, now(), NULL),
+        ('31000000-0000-0000-0000-000000000002', order_deposit, product_photo, 'Hardcover Event Photobook', 1, 50000.00, 50000.00, '[]', 0, now(), NULL),
+        ('31000000-0000-0000-0000-000000000003', order_completed, product_post, 'Post-Event Magazine', 1, 30000.00, 30000.00, '[]', 0, now(), NULL),
+        ('31000000-0000-0000-0000-000000000004', order_completed, product_travel, 'Travel Book', 1, 55000.00, 55000.00, '[]', 1, now(), NULL)
     ON CONFLICT ("Id") DO UPDATE SET
         "OrderId" = EXCLUDED."OrderId",
         "ProductId" = EXCLUDED."ProductId",
@@ -186,11 +186,11 @@ BEGIN
         "UpdatedAt" = now();
 
     INSERT INTO "Proofs"
-        ("Id", "OrderId", "RevisionNumber", "FileUrl", "GeneralComment", "Status", "DesignerId", "CreatedAt", "UpdatedAt")
+        ("Id", "OrderId", "OrderItemId", "RevisionNumber", "FileUrl", "GeneralComment", "Status", "DesignerId", "CreatedAt", "UpdatedAt")
     VALUES
-        ('60000000-0000-0000-0000-000000000001', order_deposit, 1,
+        ('60000000-0000-0000-0000-000000000001', order_deposit, '31000000-0000-0000-0000-000000000001', 1,
          'https://example.com/sample/wedding-proof-v1.pdf', 'Please check the cover photo and names.', 0, designer_id, now(), NULL),
-        ('60000000-0000-0000-0000-000000000002', order_completed, 1,
+        ('60000000-0000-0000-0000-000000000002', order_completed, '31000000-0000-0000-0000-000000000003', 1,
          'https://example.com/sample/birthday-proof-approved.pdf', 'Approved for production.', 1, designer_id, now() - interval '8 days', NULL)
     ON CONFLICT ("Id") DO UPDATE SET
         "OrderId" = EXCLUDED."OrderId",

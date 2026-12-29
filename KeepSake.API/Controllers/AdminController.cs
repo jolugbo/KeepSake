@@ -18,13 +18,14 @@ public sealed class AdminController(
     SmtpEmailSender smtp,
     NotificationService notifications,
     LocalPhotoStorage storage,
+    CustomerAccounts accounts,
     IConfiguration configuration) : ControllerBase
 {
     public sealed record RoleRequest(string Role);
     public sealed record CreateUserRequest(string? FullName, string? Email, string? Role);
     public sealed record EventRequest(string Name, string? Description, DateTime EventDate,
         DateTime? ContentDeadline, DateTime? ProofDeadline, EventStatus Status = EventStatus.Draft,
-        decimal? GuestDiscountPercent = null, string? OwnerEmail = null);
+        decimal? GuestDiscountPercent = null, string? OwnerEmail = null, Guid? OrderId = null);
     public sealed record ProductOptionRequest(string? Key, string Name, int? PageCount, decimal RegularPrice, decimal? LaunchPrice);
     public sealed record ProductRequest(
         ProductType Type,
@@ -58,17 +59,73 @@ public sealed class AdminController(
             totalUsers = await users.Users.CountAsync(cancellationToken),
             totalOrders = await db.Orders.CountAsync(cancellationToken),
             completedOrders = await db.Orders.CountAsync(x => x.Status == OrderStatus.Completed, cancellationToken),
-            pendingOrders = await db.Orders.CountAsync(
-                x => x.Status == OrderStatus.PendingDeposit || x.Status == OrderStatus.DepositPaid || x.Status == OrderStatus.BalancePending,
+            activeOrders = await db.Orders.CountAsync(
+                x => x.Status != OrderStatus.WaitingForDeposit && x.Status != OrderStatus.Completed && x.Status != OrderStatus.Cancelled,
                 cancellationToken),
             cancelledOrders = await db.Orders.CountAsync(x => x.Status == OrderStatus.Cancelled, cancellationToken),
             activeEvents = await db.Events.CountAsync(x => x.Status == EventStatus.Published, cancellationToken),
-            recentOrders = await db.Orders.AsNoTracking().OrderByDescending(x => x.CreatedAt).Take(6)
-                .Select(x => new { x.Id, x.OrderNumber, x.Status, x.TotalAmount, x.CreatedAt, x.CustomerId })
-                .ToListAsync(cancellationToken),
             emailNotificationsConfigured = smtp.IsConfigured
         };
         return Ok(result);
+    }
+
+    /// <summary>The first screen: what the team has to do now, oldest first, and how many orders wait for someone else.</summary>
+    [HttpGet("worklist")]
+    public async Task<IActionResult> Worklist(CancellationToken cancellationToken)
+    {
+        var orders = await OrdersController.WithDetails(db.Orders.AsNoTracking())
+            .Where(x => x.Status != OrderStatus.WaitingForDeposit && x.Status != OrderStatus.Completed && x.Status != OrderStatus.Cancelled)
+            .OrderBy(x => x.UpdatedAt ?? x.CreatedAt).ToListAsync(cancellationToken);
+        var ids = orders.Select(order => order.Id).ToArray();
+        var books = await db.TravelBooks.AsNoTracking().Where(book => ids.Contains(book.OrderId)).ToDictionaryAsync(book => book.OrderId, cancellationToken);
+        object[] List(Func<Order, bool> filter) => orders.Where(filter).Select(order => OrderViews.ForAdmin(order, books.GetValueOrDefault(order.Id))).ToArray();
+        int Count(params OrderStatus[] statuses) => orders.Count(order => statuses.Contains(order.Status));
+        return Ok(new
+        {
+            needsDesigner = List(x => x.Status is OrderStatus.InDesign or OrderStatus.ProofReview && x.DesignerId is null && OrderFlow.HasDesigner(x)),
+            balanceToRequest = List(x => x.Status == OrderStatus.BalanceDue && x.DeliveryCost is null),
+            readyToPrint = List(x => x.Status == OrderStatus.ReadyToPrint),
+            toSend = List(x => x.Status == OrderStatus.Printing),
+            sent = List(x => x.Status == OrderStatus.Sent),
+            waiting = new
+            {
+                deposit = await db.Orders.CountAsync(x => x.Status == OrderStatus.WaitingForDeposit, cancellationToken),
+                content = Count(OrderStatus.WaitingForContent),
+                design = orders.Count(x => x.Status == OrderStatus.InDesign && (x.DesignerId is not null || !OrderFlow.HasDesigner(x))),
+                proof = Count(OrderStatus.ProofReview),
+                balance = orders.Count(x => x.Status == OrderStatus.BalanceDue && x.DeliveryCost is not null)
+            },
+            enquiries = await db.Enquiries.AsNoTracking().Where(x => x.AnsweredAt == null).OrderBy(x => x.CreatedAt).Take(100)
+                .Select(x => new { x.Id, kind = x.Kind.ToString(), x.Name, x.Email, x.Phone, x.ProductName, x.Quantity, x.Message, x.CreatedAt }).ToListAsync(cancellationToken)
+        });
+    }
+
+    [HttpPost("enquiries/{id:guid}/answered")]
+    public async Task<IActionResult> AnswerEnquiry(Guid id, CancellationToken cancellationToken)
+    {
+        var enquiry = await db.Enquiries.FindAsync([id], cancellationToken);
+        if (enquiry is null) return NotFound();
+        enquiry.AnsweredAt ??= DateTime.UtcNow;
+        await db.SaveChangesAsync(cancellationToken);
+        return NoContent();
+    }
+
+    /// <summary>Unlocks a Travel Book that was sent for print, so the customer can correct it before printing.</summary>
+    [HttpPost("travel-books/{id:guid}/reopen")]
+    public async Task<IActionResult> ReopenTravelBook(Guid id, CancellationToken cancellationToken)
+    {
+        var book = await db.TravelBooks.FindAsync([id], cancellationToken);
+        var order = book is null ? null : await OrdersController.WithDetails(db.Orders).FirstOrDefaultAsync(x => x.Id == book.OrderId, cancellationToken);
+        if (order is null) return NotFound();
+        if (!OrderFlow.IsBeingDesigned(order) && order.Status is not (OrderStatus.BalanceDue or OrderStatus.ReadyToPrint))
+            return Conflict("This order is already being printed.");
+        book!.Status = TravelBookStatus.Draft;
+        book.SubmittedAt = null;
+        book.UpdatedAt = DateTime.UtcNow;
+        OrderFlow.Settle(order, book);
+        notifications.TravelBookReopened(order, book);
+        await db.SaveChangesAsync(cancellationToken);
+        return Ok(OrderViews.ForAdmin(order, book));
     }
 
     [HttpGet("orders")]
@@ -79,7 +136,7 @@ public sealed class AdminController(
         [FromQuery] DateTime? to,
         CancellationToken cancellationToken)
     {
-        var query = db.Orders.AsNoTracking().AsSplitQuery().Include(x => x.Items).Include(x => x.Payments).Include(x => x.Proofs).AsQueryable();
+        var query = OrdersController.WithDetails(db.Orders.AsNoTracking());
         if (status.HasValue) query = query.Where(x => x.Status == status);
         if (from.HasValue) query = query.Where(x => x.CreatedAt >= from.Value);
         if (to.HasValue) query = query.Where(x => x.CreatedAt < to.Value.Date.AddDays(1));
@@ -91,52 +148,28 @@ public sealed class AdminController(
         }
 
         var orders = await query.OrderByDescending(x => x.CreatedAt).Take(500).ToListAsync(cancellationToken);
-        return Ok(orders.Select(order => new
+        var ids = orders.Select(order => order.Id).ToArray();
+        var books = await db.TravelBooks.AsNoTracking().Where(book => ids.Contains(book.OrderId)).ToDictionaryAsync(book => book.OrderId, cancellationToken);
+        return Ok(orders.Select(order => OrderViews.ForAdmin(order, books.GetValueOrDefault(order.Id))));
+    }
+
+    /// <summary>The approved design to print for a guest's copy: the owner's proof, or their Travel Book.</summary>
+    [HttpGet("order-items/{id:guid}/design")]
+    public async Task<IActionResult> GetApprovedDesign(Guid id, CancellationToken cancellationToken)
+    {
+        var order = await OrdersController.WithDetails(db.Orders.AsNoTracking()).FirstOrDefaultAsync(x => x.Items.Any(item => item.Id == id), cancellationToken);
+        if (order is null) return NotFound("The original order is no longer available.");
+        var book = await db.TravelBooks.AsNoTracking().FirstOrDefaultAsync(x => x.OrderId == order.Id, cancellationToken);
+        var item = order.Items.Single(x => x.Id == id);
+        var designed = OrderFlow.IsDesigned(order, item, book);
+        var proof = OrderFlow.ProofsFor(order, item).FirstOrDefault();
+        return Ok(new
         {
-            order.Id,
             order.OrderNumber,
-            order.CustomerId,
-            customerName = order.CustomerName,
-            customerEmail = order.CustomerEmail,
-            order.CustomerPhone,
-            order.EventName,
-            order.EventDate,
-            order.DeliveryAddress,
-            order.DeliveryCity,
-            order.DeliveryState,
-            order.DeliveryPostalCode,
-            order.DeliveryCountry,
-            order.EventId,
-            order.Status,
-            order.Subtotal,
-            order.DiscountAmount,
-            order.TotalAmount,
-            order.DepositAmount,
-            order.BalanceAmount,
-            order.GuestOrder,
-            order.DesignerId,
-            order.CreatedAt,
-            proofs = order.Proofs.OrderByDescending(proof => proof.RevisionNumber).Select(ProofsController.ToResponse),
-            items = order.Items.Select(item => new
-            {
-                item.Id,
-                item.ProductName,
-                item.Quantity,
-                item.UnitPrice,
-                item.LineTotal,
-                options = item.OptionsJson
-            }),
-            payments = order.Payments.Select(payment => new
-            {
-                payment.Id,
-                payment.Reference,
-                payment.Amount,
-                payment.Currency,
-                payment.Status,
-                payment.Purpose,
-                payment.CreatedAt
-            })
-        }));
+            designed,
+            proof = designed && proof is not null ? ProofsController.ToResponse(proof) : null,
+            travelBookId = designed && item.DesignKind == DesignKind.Customer ? book?.Id : null
+        });
     }
 
     [HttpGet("events")]
@@ -180,7 +213,8 @@ public sealed class AdminController(
     public async Task<IActionResult> GetTravelBookPrintQueue(CancellationToken cancellationToken)
     {
         var books = await db.TravelBooks.AsNoTracking()
-            .Where(book => book.Status == TravelBookStatus.SubmittedForPrint)
+            .Where(book => book.Status == TravelBookStatus.SubmittedForPrint && db.Orders.Any(order => order.Id == book.OrderId &&
+                order.Status != OrderStatus.Sent && order.Status != OrderStatus.Completed && order.Status != OrderStatus.Cancelled))
             .OrderBy(book => book.SubmittedAt)
             .Select(book => new
             {
@@ -194,10 +228,16 @@ public sealed class AdminController(
                 orderNumber = db.Orders.Where(order => order.Id == book.OrderId).Select(order => order.OrderNumber).FirstOrDefault(),
                 customerName = db.Orders.Where(order => order.Id == book.OrderId).Select(order => order.CustomerName).FirstOrDefault(),
                 customerEmail = db.Orders.Where(order => order.Id == book.OrderId).Select(order => order.CustomerEmail).FirstOrDefault(),
+                orderStatus = db.Orders.Where(order => order.Id == book.OrderId).Select(order => order.Status).FirstOrDefault(),
                 pageCountSaved = db.TravelBookPages.Count(page => page.TravelBookId == book.Id)
             })
             .ToListAsync(cancellationToken);
-        return Ok(books);
+        return Ok(books.Select(book => new
+        {
+            book.Id, book.OrderId, book.Title, book.TemplateName, book.PageCount, book.status, book.SubmittedAt,
+            book.orderNumber, book.customerName, book.customerEmail, book.pageCountSaved,
+            orderStatusName = OrderFlow.Name(book.orderStatus)
+        }));
     }
 
     [HttpGet("travel-books/{id:guid}/print-file")]
@@ -213,7 +253,7 @@ public sealed class AdminController(
                 item.PageCount,
                 pages = db.TravelBookPages.Where(page => page.TravelBookId == item.Id)
                     .OrderBy(page => page.PageNumber)
-                    .Select(page => new { page.PageNumber, page.LayoutJson })
+                    .Select(page => new { page.PageNumber, page.LayoutJson }).ToList()
             })
             .FirstOrDefaultAsync(cancellationToken);
         return book is null ? NotFound() : Ok(book);
@@ -224,7 +264,10 @@ public sealed class AdminController(
     {
         if (string.IsNullOrWhiteSpace(request.Name)) return BadRequest("Event name is required.");
         if (request.GuestDiscountPercent is < 0 or > 99.99m) return BadRequest("Guest discount must be between 0 and 99.99 percent.");
-        var (owner, ownerError) = await FindOwnerAsync(request.OwnerEmail);
+        var order = request.OrderId is null ? null : await db.Orders.Include(x => x.Items).FirstOrDefaultAsync(x => x.Id == request.OrderId, cancellationToken);
+        if (request.OrderId.HasValue && (order is null || order.EventId.HasValue || order.Status is OrderStatus.WaitingForDeposit or OrderStatus.Cancelled))
+            return Conflict("An event can be made from an active order with a paid deposit that has no event yet.");
+        var (owner, ownerError) = order is null ? await FindOwnerAsync(request.OwnerEmail) : await accounts.OwnerForAsync(order);
         if (ownerError is not null) return BadRequest(ownerError);
         var guestDiscount = request.GuestDiscountPercent ??
             (decimal.TryParse((await db.SiteSettings.AsNoTracking().FirstOrDefaultAsync(x => x.Key == "guest.defaultDiscountPercent", cancellationToken))?.Value,
@@ -242,9 +285,16 @@ public sealed class AdminController(
             OwnerId = owner?.Id ?? User.FindFirstValue(ClaimTypes.NameIdentifier) ?? ""
         };
         db.Events.Add(item);
+        if (order is not null)
+        {
+            // The order joins the owner's account, so its approved design can be offered to guests.
+            order.EventId = item.Id;
+            order.CustomerId = item.OwnerId;
+            order.UpdatedAt = DateTime.UtcNow;
+        }
         if (item.Status == EventStatus.Published && owner is not null) notifications.EventPublished(item, owner);
         await db.SaveChangesAsync(cancellationToken);
-        return Created($"/api/v1/admin/events/{item.Id}", item);
+        return Created($"/api/v1/admin/events/{item.Id}", new { item.Id, item.Name, item.GuestCode, item.Status });
     }
 
     [HttpPut("events/{id:guid}")]

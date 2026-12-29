@@ -5,7 +5,7 @@ using Microsoft.EntityFrameworkCore;
 namespace KeepSake.API.Services;
 
 /// <summary>Decides which photos belong to an order's design job, and how a photo is described to the website.</summary>
-public sealed class PhotoLibrary(KeepSakeDbContext db)
+public sealed class PhotoLibrary(KeepSakeDbContext db, OrderAccess access)
 {
     /// <summary>
     /// The photos a designer works from: those sent with the order, and the approved photos of the event it is linked to.
@@ -28,14 +28,15 @@ public sealed class PhotoLibrary(KeepSakeDbContext db)
             photo.Status == PhotoStatus.Approved &&
             (!photo.IsPrivate || (order.CustomerId != "" && db.Events.Any(item => item.Id == order.EventId && item.OwnerId == order.CustomerId))))));
 
-    /// <summary>Admins manage every library, owners their events', and customers their orders'.</summary>
+    /// <summary>Admins manage every library, owners their events', and customers their orders', signed in or with the order's private link.</summary>
     public async Task<bool> CanManageAsync(ClaimsPrincipal user, Guid? eventId, Guid? orderId, CancellationToken token)
     {
         var admin = user.IsInRole("SuperAdmin") || user.IsInRole("Admin");
         var userId = user.FindFirstValue(ClaimTypes.NameIdentifier) ?? "";
         if (eventId.HasValue)
-            return (admin || user.IsInRole("Owner")) && await db.Events.AnyAsync(item => item.Id == eventId && (admin || item.OwnerId == userId), token);
-        return userId.Length > 0 && await db.Orders.AnyAsync(order => order.Id == orderId && (admin || order.CustomerId == userId), token);
+            return (admin || userId.Length > 0) && await db.Events.AnyAsync(item => item.Id == eventId && (admin || item.OwnerId == userId), token);
+        return await db.Orders.AsNoTracking().FirstOrDefaultAsync(order => order.Id == orderId, token) is { } found &&
+            (admin || await access.CanOpenAsync(found, token));
     }
 
     public static bool NeedsEditing(Photo photo) =>

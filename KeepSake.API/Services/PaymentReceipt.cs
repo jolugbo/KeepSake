@@ -22,22 +22,28 @@ public sealed record PaymentReceipt(
     IReadOnlyList<PaymentReceiptItem> Items,
     decimal Subtotal,
     decimal DiscountAmount,
+    decimal? DeliveryCost,
     decimal OrderTotal,
     decimal PaidEarlier,
     decimal BalanceRemaining)
 {
-    /// <summary>The payment must be loaded with its order and the order's items.</summary>
+    /// <summary>The payment must be loaded with its order, and the order with its items and payments.</summary>
     public static PaymentReceipt From(Payment payment, Order order)
     {
         var balance = payment.Purpose == PaymentPurpose.Balance;
+        // Delivery is only known by the time the balance is paid. The deposit receipt shows the products alone.
+        var delivery = balance && order.DeliveryCost > 0 ? order.DeliveryCost : null;
+        var total = order.TotalAmount + (delivery ?? 0);
+        var paidEarlier = !balance ? 0 : order.DepositAmount + order.Payments
+            .Where(other => other.Id != payment.Id && other.Purpose == PaymentPurpose.Balance && other.Status == PaymentStatus.Successful && other.CreatedAt < payment.CreatedAt)
+            .Sum(other => other.Amount);
         return new PaymentReceipt(
             payment.Reference, payment.Amount, payment.Currency, payment.Purpose.ToString(), payment.Status.ToString(),
             payment.UpdatedAt ?? payment.CreatedAt, order.OrderNumber, order.CustomerName, order.EventName,
             order.Items.OrderBy(item => item.CreatedAt)
                 .Select(item => new PaymentReceiptItem(item.ProductName, OptionName(item.OptionsJson), item.Quantity, item.LineTotal)).ToArray(),
-            order.Subtotal, order.DiscountAmount, order.TotalAmount,
-            balance ? order.DepositAmount : 0,
-            payment.Purpose == PaymentPurpose.Deposit ? order.BalanceAmount : 0);
+            order.Subtotal, order.DiscountAmount, delivery, total, paidEarlier,
+            Math.Max(0, total - paidEarlier - payment.Amount));
     }
 
     private static string? OptionName(string? json)

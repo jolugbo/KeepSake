@@ -20,6 +20,7 @@ public sealed class PhotosController(
     PrivatePhotoStorage privateStorage,
     PhotoLibrary library,
     PhotoIntake intake,
+    OrderAccess access,
     NotificationService notifications) : ControllerBase
 {
     private const long MaxEditedBytes = 100 * 1024 * 1024;
@@ -40,14 +41,15 @@ public sealed class PhotosController(
     }
 
     /// <summary>Everything the order's designer works from. Open to the customer, the assigned designer and admins.</summary>
+    [AllowAnonymous]
     [HttpGet("orders/{orderId:guid}")]
     public async Task<IActionResult> GetForOrder(Guid orderId, CancellationToken cancellationToken)
     {
         var order = await db.Orders.AsNoTracking().FirstOrDefaultAsync(x => x.Id == orderId, cancellationToken);
-        if (order is null || !(IsAdmin || order.CustomerId == UserId || IsAssignedDesigner(order))) return NotFound();
+        if (order is null || !(IsAdmin || IsAssignedDesigner(order) || await access.CanOpenAsync(order, cancellationToken))) return NotFound();
         var photos = await library.ForOrderAsync(order, cancellationToken);
-        // Someone who ordered from another person's event page sees only the photos they sent with their own order.
-        if (!IsAdmin && !IsAssignedDesigner(order) && !await db.Events.AnyAsync(x => x.Id == order.EventId && x.OwnerId == order.CustomerId, cancellationToken))
+        // Someone who ordered from another person's event page, or who only has the private link, sees the photos sent with this order.
+        if (!IsAdmin && !IsAssignedDesigner(order) && !(access.IsCustomer(order) && await db.Events.AnyAsync(x => x.Id == order.EventId && x.OwnerId == order.CustomerId, cancellationToken)))
             photos.RemoveAll(photo => photo.OrderId != order.Id);
         return Ok(new
         {
@@ -82,18 +84,20 @@ public sealed class PhotosController(
     }
 
     /// <summary>Adds a photo to one order, for customers without an event page.</summary>
+    [AllowAnonymous]
     [HttpPost("orders/{orderId:guid}")]
+    [EnableRateLimiting("order-upload")]
     [RequestSizeLimit(PhotoIntake.MaxRequestBytes)]
     [Consumes("multipart/form-data")]
     public async Task<IActionResult> UploadToOrder(Guid orderId, IFormFile? uploadFile, IFormFile? preview,
         [FromForm] string? editNote, CancellationToken cancellationToken)
     {
         var order = await db.Orders.AsNoTracking().FirstOrDefaultAsync(x => x.Id == orderId, cancellationToken);
-        if (order is null || !(IsAdmin || order.CustomerId == UserId)) return NotFound();
-        if (order.Status is OrderStatus.Completed or OrderStatus.Cancelled) return Conflict("This order is closed.");
+        if (order is null || !(IsAdmin || await access.CanOpenAsync(order, cancellationToken))) return NotFound();
+        if (OrderFlow.IsClosed(order)) return Conflict("This order is closed.");
         if (await db.Photos.CountAsync(x => x.OrderId == orderId, cancellationToken) >= PhotoIntake.MaxPhotosPerLibrary)
             return Conflict($"This order is full. It holds up to {PhotoIntake.MaxPhotosPerLibrary} photos.");
-        var (photo, error) = await intake.SaveAsync(uploadFile, preview, editNote, UserId, true, cancellationToken);
+        var (photo, error) = await intake.SaveAsync(uploadFile, preview, editNote, UserId.Length > 0 ? UserId : "customer", true, cancellationToken);
         if (photo is null) return BadRequest(error);
         photo.OrderId = orderId;
         await intake.AnnounceToOrderDesignerAsync(order, null, cancellationToken);
@@ -104,12 +108,12 @@ public sealed class PhotosController(
     [AllowAnonymous]
     [HttpPost("guest/{guestCode}")]
     [EnableRateLimiting("guest-photo-upload")]
-    [RequestSizeLimit(10 * 1024 * 1024)]
+    [RequestSizeLimit(22 * 1024 * 1024)]
     [Consumes("multipart/form-data")]
     public async Task<IActionResult> UploadGuestPhoto(string guestCode, IFormFile? uploadFile, CancellationToken cancellationToken)
     {
         if (uploadFile is null || uploadFile.Length == 0) return BadRequest("Select an image to upload.");
-        if (uploadFile.Length > 8 * 1024 * 1024) return BadRequest("Images must be 8 MB or smaller.");
+        if (uploadFile.Length > 20 * 1024 * 1024) return BadRequest("Photos must be 20 MB or smaller.");
 
         var eventItem = await db.Events.FirstOrDefaultAsync(
             item => item.GuestCode == guestCode && item.Status == EventStatus.Published, cancellationToken);
@@ -152,6 +156,7 @@ public sealed class PhotosController(
     }
 
     /// <summary>The owner says what should be done to a photo, or that it can be used as it is.</summary>
+    [AllowAnonymous]
     [HttpPut("{id:guid}")]
     public async Task<IActionResult> Update(Guid id, PhotoUpdateRequest request, CancellationToken cancellationToken)
     {
@@ -174,6 +179,7 @@ public sealed class PhotosController(
     }
 
     /// <summary>Deletes a photo the owner uploaded, with its edits. Guest photos are rejected instead.</summary>
+    [AllowAnonymous]
     [HttpDelete("{id:guid}")]
     public async Task<IActionResult> Delete(Guid id, CancellationToken cancellationToken)
     {
@@ -187,6 +193,7 @@ public sealed class PhotosController(
     }
 
     /// <summary>Downloads a photo. Version is original, preview, edited or edited-preview.</summary>
+    [AllowAnonymous]
     [HttpGet("{id:guid}/file")]
     public async Task<IActionResult> Download(Guid id, [FromQuery] string version = "original", CancellationToken cancellationToken = default)
     {

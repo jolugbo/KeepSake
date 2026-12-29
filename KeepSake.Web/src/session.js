@@ -24,6 +24,11 @@ export function saveSession(result) {
   return session;
 }
 
+let orderToken = "";
+/** Lets this page act for one order through its private link, without a sign-in. */
+export const openOrderLink = (token) => { orderToken = token || ""; };
+export const hasOrderLink = () => Boolean(orderToken);
+
 export function clearSession() {
   localStorage.removeItem(SESSION_KEY);
 }
@@ -43,7 +48,7 @@ export function destinationFor(session, next) {
   if (!next || !/^\/(?![/\\])/.test(next)) return homeFor(session);
   if (next.startsWith("/admin") && !isAdmin(session)) return homeFor(session);
   if (next.startsWith("/designer") && !isDesigner(session)) return homeFor(session);
-  if (next.startsWith("/account") && isDesigner(session)) return homeFor(session);
+  if (/^\/(account|order\/)/.test(next) && isDesigner(session)) return homeFor(session);
   return next;
 }
 
@@ -61,6 +66,7 @@ export async function apiRequest(path, { blob = false, headers, ...options } = {
     headers: {
       ...(options.body && !isForm ? { "Content-Type": "application/json" } : {}),
       ...(session ? { Authorization: `Bearer ${session.token}` } : {}),
+      ...(orderToken ? { "X-Order-Token": orderToken } : {}),
       ...headers,
     },
   });

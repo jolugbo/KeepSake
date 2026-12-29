@@ -39,6 +39,13 @@ public sealed class AuthController(
         if (string.IsNullOrWhiteSpace(request.FullName) || request.FullName.Trim().Length > 200) return BadRequest("Enter your name.");
         if (string.IsNullOrWhiteSpace(request.Email) || request.Email.Length > 254 ||
             !new System.ComponentModel.DataAnnotations.EmailAddressAttribute().IsValid(request.Email)) return BadRequest("Enter a valid email address.");
+        if (await users.FindByEmailAsync(request.Email.Trim()) is { } known && !await users.HasPasswordAsync(known))
+        {
+            // An order or an admin already added this address. Only its inbox may choose the password.
+            notifications.Invitation(known, (await users.GetRolesAsync(known)).FirstOrDefault() ?? "Owner", await users.GeneratePasswordResetTokenAsync(known));
+            await db.SaveChangesAsync();
+            return Conflict("We already know this email address. We have sent it a link to set your password.");
+        }
         var user = new ApplicationUser { FullName = request.FullName.Trim(), Email = request.Email.Trim(), UserName = request.Email.Trim() };
         var result = await users.CreateAsync(user, request.Password);
         if (!result.Succeeded) return BadRequest(string.Join(" ", result.Errors.Where(x => x.Code != "DuplicateUserName" || result.Errors.Count() == 1).Select(x => x.Description)));
@@ -148,14 +155,11 @@ public sealed class AuthController(
             return BadRequest(result.Errors.Any(error => error.Code == "InvalidToken")
                 ? "This reset link has expired or was already used. Request a new one."
                 : string.Join(" ", result.Errors.Select(error => error.Description)));
-        if (firstPassword)
-        {
-            // An admin added this person. The link only went to their inbox, so using it confirms the address.
-            user.EmailConfirmed = true;
-            await users.UpdateAsync(user);
-            await LinkGuestOrdersAsync(user, cancellationToken);
-            return Ok(new { message = "Your password is set. You can sign in now." });
-        }
+        // The link only went to their inbox, so using it confirms the address.
+        user.EmailConfirmed = true;
+        await users.UpdateAsync(user);
+        await LinkGuestOrdersAsync(user, cancellationToken);
+        if (firstPassword) return Ok(new { message = "Your password is set. You can sign in now." });
         notifications.PasswordChanged(user);
         await db.SaveChangesAsync();
         return Ok(new { message = "Your password was changed. You can sign in now." });

@@ -62,3 +62,4 @@
 .account-photos figcaption { display:flex; gap:6px; margin-top:6px; }
 .account-photos .account-button { flex:1; padding:0 8px; }
 @media(max-width:600px) { .account-card-head { flex-wrap:wrap; } .account-actions>* { width:100%; } }
+.account-profile select { min-height:46px; padding:0 10px; border:1px solid rgba(31,42,77,.4); border-radius:3px; background:#fff; color:var(--store-ink); font:inherit; }

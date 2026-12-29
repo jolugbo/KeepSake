@@ -3,6 +3,9 @@ import AdminApp from "./AdminApp.jsx";
 import { GalleryTemplate, JournalTemplate } from "./LandingTemplates.jsx";
 import MotionEffects from "./MotionEffects.jsx";
 import Storefront from "./Storefront.jsx";
+import HelpPage from "./HelpPage.jsx";
+import OrderPage from "./OrderPage.jsx";
+import { useHomeProducts } from "./home-products.js";
 import GuestEventPage from "./GuestEventPage.jsx";
 import AccountPage from "./AccountPage.jsx";
 import PhotographerPage from "./PhotographerPage.jsx";
@@ -102,6 +105,7 @@ function EditorialTemplate({ stats, theme }) {
   const [menuOpen, setMenuOpen] = useState(false);
   const session = getSession();
 
+  const products = useHomeProducts();
   const closeMenu = () => setMenuOpen(false);
 
   return (
@@ -118,7 +122,8 @@ function EditorialTemplate({ stats, theme }) {
           <a href="#keepsakes" onClick={closeMenu}>The keepsakes</a>
           <a href="#how-it-works" onClick={closeMenu}>How it works</a>
           <a href="#our-story" onClick={closeMenu}>Our story</a>
-          <a href="/track" onClick={closeMenu}>Track an order</a>
+          <a href="/track" onClick={closeMenu}>Find my order</a>
+          <a href="/help" onClick={closeMenu}>Help</a>
         </nav>
         <div className="header-actions">
           <a className="header-signin" href={session ? homeFor(session) : "/login"} data-magnetic>{session ? "My account" : "Sign in"}</a>
@@ -192,22 +197,10 @@ function EditorialTemplate({ stats, theme }) {
               <p>Thoughtful, personal and made to be passed around the table long after the last song.</p>
             </div>
             <div className="product-grid">
-              <article className="product-card product-card-large tilt-card" data-tilt>
-                <div className="product-image"><img src={couple} alt="A couple sharing a joyful moment at their wedding" loading="lazy" /><span className="product-number">01 / BEFORE THE DAY</span></div>
-                <div className="product-info"><div><h3>The Pre-Event Magazine</h3><p>All the anticipation, all the little details, all your people.</p></div><a href="/shop" aria-label="Explore the Pre-Event Magazine"><Icon name="arrow" /></a></div>
-              </article>
-              <article className="product-card tilt-card" data-tilt>
-                <div className="product-image"><img src={details} alt="An elegant event table with carefully arranged details" loading="lazy" /><span className="product-number">02 / AFTER THE DAY</span></div>
-                <div className="product-info"><div><h3>The Post-Event Magazine</h3><p>The stories, speeches and scenes you’ll tell again.</p></div><a href="/shop" aria-label="Explore the Post-Event Magazine"><Icon name="arrow" /></a></div>
-              </article>
-              <article className="product-card tilt-card" data-tilt>
-                <div className="product-image"><img src={photos} alt="A beautiful wedding reception captured for a photobook" loading="lazy" /><span className="product-number">03 / A FOREVER FAVOURITE</span></div>
-                <div className="product-info"><div><h3>The Hardcover Photobook</h3><p>Good weight. Beautiful paper. The one you leave out.</p></div><a href="/shop" aria-label="Explore the Hardcover Photobook"><Icon name="arrow" /></a></div>
-              </article>
-              <article className="product-card tilt-card" data-tilt>
-                <div className="product-image"><img src={celebration} alt="Friends celebrating together at an event" loading="lazy" /><span className="product-number">04 / YOUR NEXT ADVENTURE</span></div>
-                <div className="product-info"><div><h3>The Travel Book</h3><p>Your faraway days, collected in your own words.</p></div><a href="/shop" aria-label="Explore the Travel Book"><Icon name="arrow" /></a></div>
-              </article>
+              {products.map((product, index) => <article className={`product-card${index % 4 === 0 ? " product-card-large" : ""} tilt-card`} data-tilt key={product.id}>
+                <div className="product-image"><img src={product.image} alt={product.name} loading="lazy" /><span className="product-number">{product.label}</span></div>
+                <div className="product-info"><div><h3>{product.name}</h3><p>{product.text}</p></div><a className="card-link" href={product.href} aria-label={`Explore ${product.name}`}><Icon name="arrow" /></a></div>
+              </article>)}
             </div>
           </div>
         </section>
@@ -248,7 +241,9 @@ function EditorialTemplate({ stats, theme }) {
       <footer className="site-footer">
         <a className="wordmark footer-brand brand-logo-link" href="#top" aria-label="DearMemory home"><img className="brand-logo" src="/brand/dearmemory-monogram-primary.svg" alt="DearMemory" /></a>
         <p>For all the days you want to keep.</p>
-        <a className="footer-admin-link" href="/track">Track an order</a>
+        <a className="footer-admin-link" href="/track">Find my order</a>
+        <a className="footer-admin-link" href="/quote">Request a quote</a>
+        <a className="footer-admin-link" href="/help">Help</a>
         <a className="footer-admin-link" href="/login">Sign in</a>
         <span>© {new Date().getFullYear()} DearMemory Studio</span>
       </footer>
@@ -292,6 +287,9 @@ const PAGES = {
   "/verify-email": VerifyEmailPage,
   "/account": AccountPage,
   "/designer": DesignerPage,
+  "/track": OrderPage,
+  "/help": HelpPage,
+  "/quote": HelpPage,
   "/photographer-upload": PhotographerPage,
 };
 
@@ -299,9 +297,10 @@ export default function App() {
   const path = window.location.pathname;
   const Page = PAGES[path.replace(/\/$/, "")];
   if (Page) return <Page />;
+  if (path.startsWith("/order/")) return <OrderPage />;
   if (path.startsWith("/event/")) return <GuestEventPage />;
   if (path.startsWith("/travel-books/")) return <Suspense fallback={<main className="store-message"><h1>Opening your Travel Book studio…</h1></main>}><TravelBookEditor /></Suspense>;
   if (path.startsWith("/photo-studio/")) return <Suspense fallback={<main className="store-message"><h1>Opening the photo studio…</h1></main>}><PhotoStudio /></Suspense>;
-  if (/^\/(shop|cart|checkout|track|payment\/verify|receipt\/|product\/)/.test(path)) return <Storefront />;
+  if (/^\/(shop|cart|checkout|payment\/verify|receipt\/|product\/)/.test(path)) return <Storefront />;
   return path.startsWith("/admin") ? <AdminApp /> : <LandingExperience />;
 }

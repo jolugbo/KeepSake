@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { BaseFabricObject, Canvas, Circle, FabricImage, Rect, Textbox } from "fabric";
-import { apiRequest as api, fileUrl } from "./session.js";
+import PhotoImage from "./PhotoImage.jsx";
+import { apiRequest as api, fileUrl, openOrderLink } from "./session.js";
 import "./travel-book-editor.css";
 
 // Fabric 7 measures positions from an object's centre by default. Every layout here uses the top-left corner.
@@ -102,9 +103,11 @@ export default function TravelBookEditor() {
 
   useEffect(() => {
     let active = true;
+    // Lets the photo previews load for someone who came through the private order link.
+    openOrderLink(trackingToken);
     Promise.all([
       api(`/api/v1/travel-books/${encodeURIComponent(bookId)}${tokenParam}`),
-      api(`/api/v1/travel-books/${encodeURIComponent(bookId)}/event-photos${tokenParam}`),
+      api(`/api/v1/travel-books/${encodeURIComponent(bookId)}/library${tokenParam}`),
     ]).then(([result, eventPhotos]) => {
       if (!active) return;
       setBook(result);
@@ -115,7 +118,7 @@ export default function TravelBookEditor() {
       setTemplateName(result.templateName);
       setPageCount(result.pageCount);
       setPhotos(eventPhotos);
-      setStatus(result.status === 1 ? "Submitted for print" : "All changes save automatically");
+      setStatus(result.status === 1 ? "Sent for print" : "All changes save automatically");
     }).catch((requestError) => { if (active) { setError(requestError.message); setStatus("Could not open book"); } });
     return () => { active = false; };
   }, [bookId, tokenParam]);
@@ -232,6 +235,17 @@ export default function TravelBookEditor() {
     } catch (requestError) { setError(`Could not add that photo: ${requestError.message}`); }
   };
 
+  /** Copies a photo from the order's library into the book, then puts it on the page. */
+  const addLibraryPhoto = async (photo) => {
+    setBusy(true);
+    setError("");
+    try {
+      const used = await api(`/api/v1/travel-books/${encodeURIComponent(bookId)}/library/${photo.id}${tokenParam}`, { method: "POST" });
+      await addPhoto(fileUrl(used.fileUrl), used.fileName);
+    } catch (requestError) { setError(requestError.message); }
+    finally { setBusy(false); }
+  };
+
   const uploadPhoto = async (file) => {
     if (!file) return;
     setBusy(true);
@@ -283,7 +297,7 @@ export default function TravelBookEditor() {
     setError("");
     try {
       if (book?.status === 1) {
-        setStatus("Submitted for print");
+        setStatus("Sent for print");
         return;
       }
       const canvas = fabricCanvas.current;
@@ -316,33 +330,35 @@ export default function TravelBookEditor() {
   };
 
   const submitForPrint = async () => {
-    if (!window.confirm("Submit this Travel Book for hardcopy printing? Editing will be locked after submission.")) return;
+    if (!window.confirm("Send this Travel Book for print? You cannot change it after that.")) return;
     setBusy(true);
     setError("");
     try {
       await saveAll();
       await api(`/api/v1/travel-books/${encodeURIComponent(bookId)}/submit-for-print${tokenParam}`, { method: "POST" });
       setBook((current) => ({ ...current, status: 1 }));
-      setStatus("Submitted for print");
+      setStatus("Sent for print");
     } catch (requestError) { setError(requestError.message); }
     finally { setBusy(false); }
   };
 
   const selectedIndex = selected ? fabricCanvas.current?.getObjects().indexOf(selected) ?? -1 : -1;
   const textSelected = selected && ["textbox", "i-text", "text"].includes(selected.type);
+  const orderId = new URLSearchParams(window.location.search).get("order");
+  const orderHref = trackingToken ? `/track?token=${encodeURIComponent(trackingToken)}` : orderId ? `/order/${orderId}` : "/account";
   const lock = !book || book.status === 1;
 
   return <main className="travel-editor">
-    <header className="travel-editor-topbar"><a href={trackingToken ? `/track?token=${encodeURIComponent(trackingToken)}` : "/account"} className="travel-editor-back">← Back to your order</a><div className="travel-editor-brand"><img src="/brand/dearmemory-logo-primary.svg" alt="DearMemory" /> <b>TRAVEL BOOK STUDIO</b></div><div className="travel-save-status"><i className={status.toLowerCase().includes("fail") ? "is-error" : ""} />{status}</div></header>
-    <div className="travel-editor-heading"><div><p>YOUR JOURNEY, PAGE BY PAGE</p><input aria-label="Travel Book title" value={title} disabled={lock} onChange={(e) => setTitle(e.target.value)} onBlur={() => saveMetadata().catch((requestError) => setError(requestError.message))} /><small>Trim 8.25 × 11.85 in · portrait · {pageCount} pages</small></div>    <div className="travel-editor-actions"><label>Pages<select value={pageCount} disabled={lock || Boolean(book?.purchasedPageCount)} onChange={(e) => changePageCount(Number(e.target.value))}>{Array.from({ length: (MAX_PAGES - MIN_PAGES) / 4 + 1 }, (_, index) => MIN_PAGES + index * 4).map((count) => <option key={count} value={count}>{count}</option>)}</select></label><button disabled={busy || !book} onClick={downloadPdf}>Download digital PDF ↓</button><button className="travel-submit-button" disabled={busy || lock} onClick={submitForPrint}>{book?.status === 1 ? "Submitted for print ✓" : "Submit for hardcopy printing →"}</button></div></div>
+    <header className="travel-editor-topbar"><a href={orderHref} className="travel-editor-back">← Back to your order</a><div className="travel-editor-brand"><img src="/brand/dearmemory-logo-primary.svg" alt="DearMemory" /> <b>TRAVEL BOOK STUDIO</b></div><div className="travel-save-status"><i className={status.toLowerCase().includes("fail") ? "is-error" : ""} />{status}</div></header>
+    <div className="travel-editor-heading"><div><p>YOUR JOURNEY, PAGE BY PAGE</p><input aria-label="Travel Book title" value={title} disabled={lock} onChange={(e) => setTitle(e.target.value)} onBlur={() => saveMetadata().catch((requestError) => setError(requestError.message))} /><small>Trim 8.25 × 11.85 in · portrait · {pageCount} pages</small></div>    <div className="travel-editor-actions"><label>Pages<select value={pageCount} disabled={lock || Boolean(book?.purchasedPageCount)} onChange={(e) => changePageCount(Number(e.target.value))}>{Array.from({ length: (MAX_PAGES - MIN_PAGES) / 4 + 1 }, (_, index) => MIN_PAGES + index * 4).map((count) => <option key={count} value={count}>{count}</option>)}</select></label><button disabled={busy || !book} onClick={downloadPdf}>Download digital PDF ↓</button><button className="travel-submit-button" disabled={busy || lock} onClick={submitForPrint}>{book?.status === 1 ? "Sent for print ✓" : "Send book for print →"}</button></div></div>
     {error && <div className="travel-editor-error" role="alert">{error}</div>}
-    {book?.status === 1 && <div className="travel-editor-locked">This book has been submitted for printing. Editing is locked; you can still download the digital PDF.</div>}
+    {book?.status === 1 && <div className="travel-editor-locked">Your book is with us for printing. We email you the balance to pay, with the delivery cost, before we print it. You can still download the digital PDF. <a href={orderHref}>Back to your order</a></div>}
     <div className="travel-print-spec-banner"><strong>Print setup</strong><span>A4 portrait is the only launch format · 8.25 × 11.85 in trim · 1 mm bleed and safe margin · CMYK PDF or CorelDRAW · 1200 dpi artwork requirement</span><small>The browser export is an RGB raster PDF, not a verified 1200 dpi CMYK/CorelDRAW production file. Have the final artwork converted and checked by the printer.</small></div>
     <div className="travel-workspace">
       <aside className="travel-tool-panel">
         <section><h2>PAGE TEMPLATE</h2><div className="travel-template-grid">{TEMPLATES.map(([id, name, background, foreground]) => <button key={id} disabled={lock} className={templateName === id ? "active" : ""} title={name} onClick={() => applyTemplate(id)}><span style={{ backgroundColor: background, color: foreground }}><i /><b>{name.slice(0, 1)}</b></span><small>{name}</small></button>)}</div></section>
         <section><h2>ADD TO PAGE</h2><div className="travel-tool-buttons"><button disabled={lock} onClick={() => addText()}>＋ Heading</button><button disabled={lock} onClick={() => addText("Add a caption…")}>＋ Caption</button><label className="travel-file-button">↑ Upload photo<input type="file" accept="image/jpeg,image/png,image/webp" disabled={lock || busy} onChange={(e) => uploadPhoto(e.target.files?.[0])} /></label></div>
-          {!!photos.length && <><h3>EVENT GALLERY</h3><div className="travel-photo-library">{photos.map((photo) => <button key={photo.id} disabled={lock} title={photo.fileName} onClick={() => addPhoto(fileUrl(photo.fileUrl), photo.fileName)}><img src={fileUrl(photo.fileUrl)} alt={photo.fileName} /></button>)}</div></>}
+          {!!photos.length && <><h3>YOUR PHOTOS</h3><div className="travel-photo-library">{photos.map((photo) => <button key={photo.id} disabled={lock || busy} title={photo.fileName} aria-label={`Add ${photo.fileName}`} onClick={() => addLibraryPhoto(photo)}><PhotoImage photo={photo} version={photo.editedAt ? "edited-preview" : "preview"} alt="" /></button>)}</div></>}
         </section>
         <section><div className="travel-layers-head"><h2>LAYERS</h2><div><button title="Move selected layer up" disabled={lock || selectedIndex < 0} onClick={() => editCanvas((canvas) => canvas.bringObjectForward(selected))}>↑</button><button title="Move selected layer down" disabled={lock || selectedIndex <= 0} onClick={() => editCanvas((canvas) => canvas.sendObjectBackwards(selected))}>↓</button><button title="Delete selected layer" disabled={lock || !selected} onClick={() => editCanvas((canvas) => canvas.remove(selected))}>×</button></div></div>
           <div className="travel-layer-list">{layers.slice().reverse().map(({ object, index, name }) => <button className={selected === object ? "active" : ""} key={`${index}-${name}`} onClick={() => editCanvas((canvas) => canvas.setActiveObject(object))}><span>◫</span>{name}</button>)}{!layers.length && <small>Add a template, photo or text to start layering your page.</small>}</div>

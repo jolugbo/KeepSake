@@ -15,6 +15,8 @@ public sealed class KeepSakeDbContext(DbContextOptions<KeepSakeDbContext> option
     public DbSet<CartItem> CartItems => Set<CartItem>();
     public DbSet<Order> Orders => Set<Order>();
     public DbSet<OrderItem> OrderItems => Set<OrderItem>();
+    public DbSet<OrderLink> OrderLinks => Set<OrderLink>();
+    public DbSet<Enquiry> Enquiries => Set<Enquiry>();
     public DbSet<Payment> Payments => Set<Payment>();
     public DbSet<Photo> Photos => Set<Photo>();
     public DbSet<PhotographerInvite> PhotographerInvites => Set<PhotographerInvite>();
@@ -36,6 +38,18 @@ public sealed class KeepSakeDbContext(DbContextOptions<KeepSakeDbContext> option
         builder.Entity<Order>().Property(x => x.Subtotal).HasPrecision(18, 2);
         builder.Entity<Order>().Property(x => x.DepositAmount).HasPrecision(18, 2);
         builder.Entity<Order>().Property(x => x.BalanceAmount).HasPrecision(18, 2);
+        builder.Entity<Order>().Property(x => x.DeliveryCost).HasPrecision(18, 2);
+        builder.Entity<OrderLink>().HasIndex(x => x.TokenHash).IsUnique();
+        builder.Entity<OrderLink>().Property(x => x.TokenHash).HasMaxLength(64);
+        builder.Entity<OrderLink>().HasOne<Order>().WithMany().HasForeignKey(x => x.OrderId).OnDelete(DeleteBehavior.Cascade);
+        builder.Entity<Proof>().HasOne<OrderItem>().WithMany().HasForeignKey(x => x.OrderItemId).OnDelete(DeleteBehavior.Cascade);
+        builder.Entity<OrderItem>().HasIndex(x => x.SourceItemId);
+        builder.Entity<Enquiry>().HasIndex(x => x.CreatedAt);
+        builder.Entity<Enquiry>().Property(x => x.Name).HasMaxLength(200);
+        builder.Entity<Enquiry>().Property(x => x.Email).HasMaxLength(254);
+        builder.Entity<Enquiry>().Property(x => x.Phone).HasMaxLength(40);
+        builder.Entity<Enquiry>().Property(x => x.ProductName).HasMaxLength(120);
+        builder.Entity<Enquiry>().Property(x => x.Message).HasMaxLength(2000);
         builder.Entity<Product>().Property(x => x.BasePrice).HasPrecision(18, 2);
         builder.Entity<Product>().Property(x => x.KindName).HasMaxLength(80);
         builder.Entity<Product>().Property(x => x.Specification).HasMaxLength(300);

@@ -84,6 +84,7 @@ public sealed class EmailTemplate(string baseUrl)
             text.AppendLine($"{label}: {value}");
         }
         if (receipt.DiscountAmount > 0) Total("Event discount", $"-{money(receipt.DiscountAmount)}");
+        if (receipt.DeliveryCost is { } delivery) Total("Delivery", money(delivery));
         Total("Order total", money(receipt.OrderTotal));
         if (receipt.PaidEarlier > 0) Total("Paid earlier", $"-{money(receipt.PaidEarlier)}");
         Total("This payment", $"-{money(receipt.Amount)}");

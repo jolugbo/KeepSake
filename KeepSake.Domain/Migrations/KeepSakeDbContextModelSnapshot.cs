@@ -208,6 +208,56 @@ namespace KeepSake.Domain.Migrations
                     b.ToTable("EmailMessages");
                 });
 
+            modelBuilder.Entity("KeepSake.Domain.Enquiry", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime?>("AnsweredAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Email")
+                        .IsRequired()
+                        .HasMaxLength(254)
+                        .HasColumnType("character varying(254)");
+
+                    b.Property<int>("Kind")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Message")
+                        .HasMaxLength(2000)
+                        .HasColumnType("character varying(2000)");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<string>("Phone")
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)");
+
+                    b.Property<string>("ProductName")
+                        .HasMaxLength(120)
+                        .HasColumnType("character varying(120)");
+
+                    b.Property<int?>("Quantity")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTime?>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CreatedAt");
+
+                    b.ToTable("Enquiries");
+                });
+
             modelBuilder.Entity("KeepSake.Domain.Event", b =>
                 {
                     b.Property<Guid>("Id")
@@ -270,6 +320,12 @@ namespace KeepSake.Domain.Migrations
                         .HasPrecision(18, 2)
                         .HasColumnType("numeric(18,2)");
 
+                    b.Property<DateTime?>("BalanceRequestedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime?>("ContentSentAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<string>("ContentText")
                         .HasColumnType("text");
 
@@ -296,6 +352,10 @@ namespace KeepSake.Domain.Migrations
 
                     b.Property<string>("DeliveryCity")
                         .HasColumnType("text");
+
+                    b.Property<decimal?>("DeliveryCost")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("numeric(18,2)");
 
                     b.Property<string>("DeliveryCountry")
                         .HasColumnType("text");
@@ -373,6 +433,9 @@ namespace KeepSake.Domain.Migrations
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<int>("DesignKind")
+                        .HasColumnType("integer");
+
                     b.Property<decimal>("LineTotal")
                         .HasPrecision(18, 2)
                         .HasColumnType("numeric(18,2)");
@@ -394,6 +457,9 @@ namespace KeepSake.Domain.Migrations
                     b.Property<int>("Quantity")
                         .HasColumnType("integer");
 
+                    b.Property<Guid?>("SourceItemId")
+                        .HasColumnType("uuid");
+
                     b.Property<decimal>("UnitPrice")
                         .HasPrecision(18, 2)
                         .HasColumnType("numeric(18,2)");
@@ -405,7 +471,39 @@ namespace KeepSake.Domain.Migrations
 
                     b.HasIndex("OrderId");
 
+                    b.HasIndex("SourceItemId");
+
                     b.ToTable("OrderItems");
+                });
+
+            modelBuilder.Entity("KeepSake.Domain.OrderLink", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("OrderId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("TokenHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<DateTime?>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("OrderId");
+
+                    b.HasIndex("TokenHash")
+                        .IsUnique();
+
+                    b.ToTable("OrderLinks");
                 });
 
             modelBuilder.Entity("KeepSake.Domain.Payment", b =>
@@ -806,6 +904,9 @@ namespace KeepSake.Domain.Migrations
                     b.Property<Guid>("OrderId")
                         .HasColumnType("uuid");
 
+                    b.Property<Guid?>("OrderItemId")
+                        .HasColumnType("uuid");
+
                     b.Property<int>("RevisionNumber")
                         .HasColumnType("integer");
 
@@ -818,6 +919,8 @@ namespace KeepSake.Domain.Migrations
                     b.HasKey("Id");
 
                     b.HasIndex("OrderId");
+
+                    b.HasIndex("OrderItemId");
 
                     b.ToTable("Proofs");
                 });
@@ -1071,6 +1174,15 @@ namespace KeepSake.Domain.Migrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("KeepSake.Domain.OrderLink", b =>
+                {
+                    b.HasOne("KeepSake.Domain.Order", null)
+                        .WithMany()
+                        .HasForeignKey("OrderId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("KeepSake.Domain.Payment", b =>
                 {
                     b.HasOne("KeepSake.Domain.Order", "Order")
@@ -1135,6 +1247,11 @@ namespace KeepSake.Domain.Migrations
                         .HasForeignKey("OrderId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
+
+                    b.HasOne("KeepSake.Domain.OrderItem", null)
+                        .WithMany()
+                        .HasForeignKey("OrderItemId")
+                        .OnDelete(DeleteBehavior.Cascade);
                 });
 
             modelBuilder.Entity("KeepSake.Domain.TravelBookPage", b =>
