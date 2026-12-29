@@ -160,12 +160,16 @@ try
     });
     var app = builder.Build();
     app.UseSerilogRequestLogging();
-    app.UseSwagger();
-    app.UseSwaggerUI(options =>
+    // The API description lists every endpoint, so it is only published while developing.
+    if (app.Environment.IsDevelopment())
     {
-        options.SwaggerEndpoint("/swagger/v1/swagger.json", "Event Keepsakes API v1");
-        options.RoutePrefix = "swagger";
-    });
+        app.UseSwagger();
+        app.UseSwaggerUI(options =>
+        {
+            options.SwaggerEndpoint("/swagger/v1/swagger.json", "Event Keepsakes API v1");
+            options.RoutePrefix = "swagger";
+        });
+    }
     app.UseRouting();
     app.UseCors();
     app.UseHttpsRedirection();
