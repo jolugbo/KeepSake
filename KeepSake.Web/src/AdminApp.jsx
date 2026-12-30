@@ -5,6 +5,8 @@ import MotionEffects from "./MotionEffects.jsx";
 import NotificationsView from "./AdminNotifications.jsx";
 import ProductsView from "./AdminProducts.jsx";
 import { OrderModal, OrdersView, WorkLists } from "./AdminOrders.jsx";
+import { PrintChecks, usePrintBook } from "./PrintBook.jsx";
+import { MARGIN_TEXT, PRINT_SPEC, TRIM_TEXT } from "./print-spec.js";
 import { PageTitle, StatusBadge, date, money, titleCase } from "./AdminShared.jsx";
 import { apiRequest, clearSession, fileUrl, getSession, goToLogin, homeFor, isAdmin, signOut } from "./session.js";
 
@@ -352,24 +354,23 @@ function SearchBox({ value, onChange, placeholder = "Search..." }) {
 function TravelBookPrintQueue({ data, api }) {
   const [downloading, setDownloading] = useState("");
   const [error, setError] = useState("");
-  const download = async (id) => {
-    setDownloading(id);
+  const print = usePrintBook(api);
+  const download = async (book) => {
+    setDownloading(book.id);
     setError("");
-    try {
-      const book = await api(`/api/v1/admin/travel-books/${id}/print-file`);
-      const { downloadTravelBookPdf } = await import("./travel-book-export.js");
-      await downloadTravelBookPdf(book);
-    } catch (requestError) { setError(requestError.message); }
+    try { await print.download(book.id, book.orderNumber); }
+    catch (requestError) { setError(requestError.message); }
     finally { setDownloading(""); }
   };
   return <>
     <PageTitle eyebrow="CUSTOMER-DESIGNED KEEPSAKES" title="Travel Book print queue" description="Books customers have submitted for hardcopy production review." />
-    <div className="travel-print-spec-banner"><strong>DearMemory launch print brief</strong><span>A4 portrait only · 8.25 × 11.85 in trim · 1 mm bleed and safe margin · CMYK PDF or CorelDRAW · 1200 dpi artwork requirement</span><small>Downloaded editor PDFs are RGB raster handoff previews, not validated CMYK/1200 dpi files. The printer must complete and approve prepress conversion.</small></div>
+    <div className="travel-print-spec-banner"><strong>DearMemory launch print brief</strong><span>A4 portrait only · {TRIM_TEXT} trim · {MARGIN_TEXT} · CMYK PDF · text at {PRINT_SPEC.textDpi} dpi</span><small>Photos print at the detail the customer uploaded, up to {PRINT_SPEC.maxPhotoDpi} dpi. Colours are prepared for: {PRINT_SPEC.profile.description}. Ask the printer to approve a test print before the first order.</small></div>
     {error && <div className="admin-alert error" role="alert">{error}</div>}
     <section className="print-queue-grid">{(data || []).map((book) => <article className="admin-panel print-queue-card" key={book.id}>
       <div><p>{book.orderNumber}</p><h2>{book.title}</h2><span>{book.pageCount} pages · {titleCase(book.templateName)} template</span></div>
       <div><strong>{book.customerName}</strong><a href={`mailto:${encodeURIComponent(book.customerEmail)}`}>{book.customerEmail}</a></div>
-      <div className="print-queue-status"><span>{book.orderStatusName}</span><small>Sent for print {date(book.submittedAt)} · {book.pageCountSaved}/{book.pageCount} pages saved</small><button className="admin-secondary-button" disabled={downloading === book.id} onClick={() => download(book.id)}>{downloading === book.id ? "Preparing PDF…" : "Download print PDF ↓"}</button></div>
+      <div className="print-queue-status"><span>{book.orderStatusName}</span><small>Sent for print {date(book.submittedAt)} · {book.pageCountSaved}/{book.pageCount} pages saved</small><button className="admin-secondary-button" disabled={Boolean(downloading)} onClick={() => download(book)}>{downloading === book.id ? print.progress || "Preparing PDF…" : "Download print PDF ↓"}</button></div>
+      {print.result?.id === book.id && <PrintChecks result={print.result} />}
     </article>)}{data?.length === 0 && <div className="admin-panel admin-empty"><strong>No Travel Books in the print queue</strong><p>Customer submissions will appear here.</p></div>}</section>
     <p className="admin-footnote">Print a book when its order is ready to print, which means the balance is paid. The work lists on the Overview show those orders. A book leaves this queue when its order is marked as sent.</p>
   </>;

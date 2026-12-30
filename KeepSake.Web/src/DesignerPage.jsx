@@ -3,6 +3,7 @@ import { Profile } from "./AccountPage.jsx";
 import PhotoImage from "./PhotoImage.jsx";
 import { PhotoState } from "./PhotoLibrary.jsx";
 import ProofFile from "./ProofFile.jsx";
+import { MARGIN_TEXT, PRINT_SPEC, TRIM_TEXT } from "./print-spec.js";
 import { Shell } from "./Storefront.jsx";
 import { apiRequest, clearSession, getSession, goToLogin, homeFor, isDesigner, signOut } from "./session.js";
 import { formatDate as date } from "./order-steps.js";
@@ -97,7 +98,7 @@ function JobProduct({ job, item, onChange }) {
     {latest?.generalComment && <p className="account-note"><strong>Customer comment on proof {latest.revisionNumber}</strong>{latest.generalComment}</p>}
     {latest && <details open={viewing} onToggle={(event) => setViewing(event.currentTarget.open)}><summary>View proof {latest.revisionNumber}, sent {date(latest.createdAt)}</summary>{viewing && <ProofFile proof={latest} />}</details>}
     {job.canUpload && latest?.status !== "Approved" && <details open={latest?.status !== "Uploaded"}><summary>{latest ? "Send a new proof" : "Send the first proof"}</summary><form className="proof-decision" onSubmit={upload}>
-      <label>Proof file<input name="uploadFile" type="file" accept="application/pdf,image/jpeg,image/png,image/webp" required /><small>PDF, JPEG, PNG or WebP, up to 50 MB. Set up the artwork for print as A4 portrait, 8.25 × 11.85 in trim, 1 mm bleed and safe margin, CMYK, 1200 dpi. The printer takes PDF or CorelDRAW.</small></label>
+      <label>Proof file<input name="uploadFile" type="file" accept="application/pdf,image/jpeg,image/png,image/webp" required /><small>PDF, JPEG, PNG or WebP, up to 50 MB. Set up the artwork for print as A4 portrait, {TRIM_TEXT} trim, {MARGIN_TEXT}, CMYK, {PRINT_SPEC.textDpi} dpi. The printer takes PDF or CorelDRAW.</small></label>
       <label>Note to the customer (optional)<textarea name="note" rows="3" maxLength="2000" /></label>
       {error && <div className="store-alert" role="alert">{error}</div>}
       <button className="store-button" disabled={busy}>{busy ? "Uploading…" : "Upload and email the customer"}</button>

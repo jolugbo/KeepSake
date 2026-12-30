@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { PrintChecks, usePrintBook } from "./PrintBook.jsx";
 import ProofFile from "./ProofFile.jsx";
 import { PageTitle, StatusBadge, date, money } from "./AdminShared.jsx";
 
@@ -184,23 +185,19 @@ function Product({ order, item, designing, api, onChanged }) {
       await onChanged(order, "Proof saved. The customer gets an email.");
     });
   };
-  const downloadBook = async (id) => {
-    const book = await api(`/api/v1/admin/travel-books/${id}/print-file`);
-    const { downloadTravelBookPdf } = await import("./travel-book-export.js");
-    await downloadTravelBookPdf(book);
-  };
+  const print = usePrintBook(api);
   const openOriginal = () => run(async () => {
     const design = await api(`/api/v1/admin/order-items/${item.sourceItemId}/design`);
-    if (design.travelBookId) await downloadBook(design.travelBookId);
+    if (design.travelBookId) await print.download(design.travelBookId, order.orderNumber);
     else if (design.proof) setViewing(design.proof);
     else setError(`The design in order ${design.orderNumber} is being changed. Wait until it is approved again.`);
   });
   const name = <strong>{item.productName} × {item.quantity}</strong>;
   if (item.designKind === "Copy") return <div className="order-product"><p>{name}: a copy of the host’s approved design.</p>
-    <button type="button" className="row-action" disabled={busy} onClick={viewing ? () => setViewing(null) : openOriginal}>{viewing ? "Hide design" : "Open the approved design"}</button>{viewing && <ProofFile proof={viewing} />}
+    <button type="button" className="row-action" disabled={busy} onClick={viewing ? () => setViewing(null) : openOriginal}>{print.progress || (viewing ? "Hide design" : "Open the approved design")}</button>{viewing && <ProofFile proof={viewing} />}<PrintChecks result={print.result} />
     {error && <div className="admin-alert error" role="alert">{error}</div>}</div>;
   if (item.designKind === "Customer") return <div className="order-product"><p>{name}: {item.designed ? `sent for print by the customer on ${date(order.travelBook?.submittedAt)}.` : "the customer is designing it."}</p>
-    {item.designed && <button type="button" className="row-action" disabled={busy} onClick={() => run(() => downloadBook(order.travelBook.id))}>{busy ? "Preparing PDF…" : "Download print PDF"}</button>}
+    {item.designed && <button type="button" className="row-action" disabled={busy} onClick={() => run(() => print.download(order.travelBook.id, order.orderNumber))}>{print.progress || "Download print PDF"}</button>}<PrintChecks result={print.result} />
     {error && <div className="admin-alert error" role="alert">{error}</div>}</div>;
   return <div className="order-product"><p>{name}: {latest ? `proof ${latest.revisionNumber}, ${PROOF_STATUS[latest.status]}` : "no proof yet"}.{latest?.generalComment ? `\nCustomer: ${latest.generalComment}` : ""}</p>
     {latest && <button type="button" className="row-action" onClick={() => setViewing(viewing ? null : latest)}>{viewing ? "Hide proof" : "View proof"}</button>}{viewing && <ProofFile proof={viewing} />}

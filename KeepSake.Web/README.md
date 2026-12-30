@@ -112,7 +112,17 @@ The guest-code link is an unlisted public link, not an access-controlled custome
 - Admin → **Print queue** lists submissions and provides a downloadable print PDF. Submission also sends an email when SMTP is configured.
 - The API applies the `AddTravelBookEditorWorkflow` migration at startup. Existing Travel Books default to 24 pages and draft status.
 
-Printer brief: 8.25 × 11.85 inch portrait trim, 1 mm bleed and safe margin, CMYK, PDF or CorelDRAW, and 1200 dpi artwork. A4 portrait is the only launch format. The in-browser Fabric/jsPDF export is a JPEG-raster RGB PDF at approximately 300 dpi; it does not provide true 1200 dpi, CMYK conversion, CorelDRAW, or a full 1 mm bleed extension. The safe-area guide and PDF metadata are references only. The printer must perform and verify final prepress conversion and output before production. The customer sends the book for print before paying the balance; it is printed after. Print vendor integration and shipping still require the business’s production workflow.
+### The print PDF
+
+Admins download it from **Print queue** or from the order. The browser makes it (`travel-book-print.js`), so it needs no extra server software. The customer's **Download digital PDF** (`travel-book-export.js`) is a separate RGB copy for screens.
+
+- Pages are 8.25 × 11.85 inch trim with 1 mm bleed on every side, marked as the PDF's trim and bleed boxes. Backgrounds and anything that crosses the edge run into the bleed. A photo that stops exactly at the edge is mirrored into it.
+- Everything is CMYK. Text is 1200 dpi in one ink colour, and black text uses black ink only. Frames and shapes are vectors. Photos keep the pixels the customer uploaded and are not enlarged to 1200 dpi, because that adds no detail.
+- After the download, admins see a list of things to check: photos under 300 dpi, text closer than 1 mm to the edge, template text that is still there, and blank pages. If a photo cannot be loaded, no file is made.
+- The file is laid out as PDF/X-4. It has not been through a commercial preflight tool: have the printer check the first one. A 24-page book full of large photos can be over 300 MB and take a minute or two.
+- **To change the size, bleed, margin or resolution, edit `src/print-spec.js`.** To use the printer's own colour profile, put it in `public/print` and name it there. The current one is for coated paper (FOGRA39).
+- Cover, spine and page imposition are not in the file. Every page is a single page in reading order.
+- `src/vendor/lcms` is a copy of Little CMS, which converts the colours.
 
 ## Email notifications
 
@@ -168,7 +178,7 @@ Use Paystack **test** keys with Paystack test mode during acceptance testing. Co
 - Production photo storage (for example S3, Azure Blob Storage, or another durable media provider), retention/deletion policy, image moderation responsibility, and any upload anti-abuse/CAPTCHA requirements. The current storage is local disk; do not rely on an ephemeral container filesystem.
 - Configure trusted forwarded headers when deployed behind a reverse proxy so guest photo rate limits use the real client IP; the current limit is an initial baseline, not a substitute for production abuse monitoring.
 - Confirm discount eligibility and any redemption limits; the admin can configure a default 10% guest discount and a per-event override.
-- Confirm printer-approved cover/spine layout, binding constraints, and final prepress conversion. The editor intentionally does not claim printer-certified CMYK/1200 dpi output.
-- CMYK/1200 dpi print files are not built yet. The print-file endpoint answers 501 until they are.
+- Confirm the cover and spine layout, binding constraints and the printer's colour profile, and have the printer approve a test print of a Travel Book.
+- Proofs that designers upload are not checked or converted for print. `POST /api/v1/proofs/{id}/print-file` answers 501.
 
 Admin reports count payment records that Paystack has verified; they are not accounting or settlement reconciliation. Signing out ends the session on the server as well.

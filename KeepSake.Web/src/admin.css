@@ -424,3 +424,5 @@
 .order-detail-modal .detail-items span,.order-detail-modal .detail-items strong,.order-detail-modal .order-totals span,.order-detail-modal .order-totals strong,.order-detail-modal .modal-intro { font-size:13px; }
 .order-detail-modal .detail-items small { font-size:11px; overflow-wrap:anywhere; }
 .work-actions .row-action { display:inline-flex; align-items:center; font-size:13px; }
+.print-checks { grid-column:1 / -1; margin:0; padding:11px 13px; border:1px solid var(--admin-line); border-radius:8px; font-size:12px; line-height:1.6; }
+.print-checks ul { margin:6px 0 0; padding-left:18px; }
