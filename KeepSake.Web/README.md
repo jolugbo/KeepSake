@@ -187,6 +187,6 @@ Use Paystack **test** keys with Paystack test mode during acceptance testing. Co
 - Configure trusted forwarded headers when deployed behind a reverse proxy so guest photo rate limits use the real client IP; the current limit is an initial baseline, not a substitute for production abuse monitoring.
 - Confirm discount eligibility and any redemption limits; the admin can configure a default 10% guest discount and a per-event override.
 - Confirm the cover and spine layout, binding constraints and the printer's colour profile, and have the printer approve a test print of a Travel Book.
-- Proofs that designers upload are not checked or converted for print. `POST /api/v1/proofs/{id}/print-file` answers 501.
+- Proofs that designers upload are not converted for print. **Check print file** on an approved proof (`POST /api/v1/proofs/{id}/print-file`) checks its page size, page count, photo resolution and photo colours. It does not check fonts or the colours of text and shapes. The limits are in `PrintPreflight.cs`; keep the size and bleed there the same as in `src/print-spec.js`.
 
 Admin reports count payment records that Paystack has verified; they are not accounting or settlement reconciliation. Signing out ends the session on the server as well.
