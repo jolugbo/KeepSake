@@ -2,4 +2,5 @@
   <Project Path="KeepSake.API/KeepSake.API.csproj" />
   <Project Path="KeepSake.Application/KeepSake.Application.csproj" />
   <Project Path="KeepSake.Domain/KeepSake.Domain.csproj" />
+  <Project Path="KeepSake.Tests/KeepSake.Tests.csproj" />
 </Solution>
