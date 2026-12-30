@@ -35,6 +35,14 @@ dotnet user-secrets set "SeedAdmin:Email" "you@example.com"
 dotnet user-secrets set "SeedAdmin:Password" "your password"
 ```
 
+The database password is not stored in `appsettings.json`. Set the full connection string once, from the same folder, and the API will use it instead:
+
+```powershell
+dotnet user-secrets set "ConnectionStrings:KeepSakeDb" "Host=localhost;Port=5432;Database=keepsake;Username=postgres;Password=your password"
+```
+
+On a server, set the environment variable `ConnectionStrings__KeepSakeDb` instead. Swagger (`/swagger`) is only available when `ASPNETCORE_ENVIRONMENT` is `Development`.
+
 ## How an order moves
 
 The rules are in `KeepSake.API/Services/OrderFlow.cs`. Most steps happen by themselves; the team does the ones marked "team".
