@@ -177,6 +177,8 @@ Use Paystack **test** keys with Paystack test mode during acceptance testing. Co
 
 ## Production inputs still required
 
+Server setup, releases and backups are described in `deploy/README.md`.
+
 - Paystack account approval, test/live secret keys, and the production HTTPS webhook and frontend callback URLs.
 - SPF, DKIM and DMARC records for the sender domain, and a public `Frontend:BaseUrl`.
 - Product photography/hosting rights, final fulfillment wording, and confirmation of the actual launch start/end dates. Catalog prices are VAT-inclusive; delivery is entered per order by an admin.

@@ -1,0 +1,32 @@
+www.@DOMAIN@ {
+	redir https://@DOMAIN@{uri} permanent
+}
+
+@DOMAIN@ {
+	encode gzip
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options nosniff
+		X-Frame-Options SAMEORIGIN
+		Referrer-Policy strict-origin-when-cross-origin
+	}
+
+	@api path /api/* /health
+	handle @api {
+		reverse_proxy 127.0.0.1:5057
+	}
+
+	# Files with a fingerprint in their name never change. A missing one is an error, not the home page.
+	handle /assets/* {
+		root * /opt/keepsake/web
+		header Cache-Control "public, max-age=31536000, immutable"
+		file_server
+	}
+
+	handle {
+		root * /opt/keepsake/web
+		try_files {path} /index.html
+		header Cache-Control "no-cache"
+		file_server
+	}
+}

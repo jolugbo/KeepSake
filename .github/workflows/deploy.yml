@@ -1,0 +1,50 @@
+name: Release to dearmemoryng.com
+
+# Runs only when someone presses "Run workflow" on the Actions tab, and only from main.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: production
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: KeepSake.Web/package-lock.json
+      - name: Test the API
+        run: dotnet test KeepSake.APP.slnx --configuration Release
+      - name: Build the API
+        run: dotnet publish KeepSake.API/KeepSake.API.csproj --configuration Release --output release/app
+      - name: Build the website
+        working-directory: KeepSake.Web
+        env:
+          VITE_API_BASE_URL: https://dearmemoryng.com
+        run: |
+          npm ci
+          npm run build -- --outDir ../release/web --emptyOutDir
+      - name: Send the release to the server
+        env:
+          HOST: ${{ secrets.DEPLOY_HOST }}
+          SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          HOST_KEY: ${{ secrets.DEPLOY_HOST_KEY }}
+        run: |
+          set -euo pipefail
+          umask 077
+          mkdir -p ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/release
+          echo "$HOST $HOST_KEY" > ~/.ssh/release_host
+          tar -cz -C release app web | ssh -i ~/.ssh/release -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=~/.ssh/release_host "deploy@$HOST"

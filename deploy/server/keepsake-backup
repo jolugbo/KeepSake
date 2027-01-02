@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# Saves the database, and copies it and the uploaded files to the backup bucket.
+# "keepsake-backup --database-only" makes only the local database copy and prints its path.
+set -euo pipefail
+umask 077
+folder=/var/backups/keepsake
+file="$folder/keepsake-$(date -u +%Y%m%d-%H%M%S).dump"
+runuser -u postgres -- pg_dump --format=custom keepsake > "$file.part"
+mv "$file.part" "$file"
+echo "$file"
+[[ "${1:-}" == "--database-only" ]] && exit 0
+find "$folder" -name '*.dump' -mtime +7 -delete
+
+set -a; . /etc/keepsake/backup.env; set +a
+if [[ -z "${BACKUP_BUCKET:-}" ]]; then
+  echo "BACKUP_BUCKET is empty in /etc/keepsake/backup.env: this backup is only on this server, without the photos." >&2
+  exit 1
+fi
+target="backup:$BACKUP_BUCKET"
+rclone copy "$file" "$target/database"
+# A file deleted or changed on the site stays in "removed" for 30 days.
+rclone sync /var/lib/keepsake "$target/files" --exclude '/logs/**' --backup-dir "$target/removed/$(date -u +%Y%m%d-%H%M%S)"
+rclone delete "$target/database" --min-age 30d
+for day in $(rclone lsf --dirs-only "$target/removed" 2>/dev/null); do
+  [[ "${day:0:8}" < "$(date -u -d '30 days ago' +%Y%m%d)" ]] && rclone purge "$target/removed/${day%/}"
+done
+echo "Copied to the backup bucket."
