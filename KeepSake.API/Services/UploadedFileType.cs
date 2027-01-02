@@ -1,3 +1,5 @@
+using System.IO.Compression;
+
 namespace KeepSake.API.Services;
 
 /// <summary>Identifies uploads by their first bytes instead of trusting the file name.</summary>
@@ -15,9 +17,28 @@ public static class UploadedFileType
         return null;
     }
 
+    /// <summary>
+    /// True for a Word document (.docx): a zip package with Word's main part and no macros. Only the list of parts is read,
+    /// nothing is unpacked.
+    /// </summary>
+    public static bool IsWordDocument(Stream stream)
+    {
+        // The shortest possible zip file has 22 bytes. ZipArchive fails in its own way on anything shorter.
+        if (stream.Length < 22) return false;
+        try
+        {
+            using var package = new ZipArchive(stream, ZipArchiveMode.Read, leaveOpen: true);
+            var parts = package.Entries.Select(entry => entry.FullName).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            return parts.Contains("[Content_Types].xml") && parts.Contains("word/document.xml") &&
+                !parts.Any(part => part.EndsWith("vbaProject.bin", StringComparison.OrdinalIgnoreCase));
+        }
+        catch (InvalidDataException) { return false; }
+    }
+
     public static string ContentType(string fileName) => Path.GetExtension(fileName).ToLowerInvariant() switch
     {
         ".jpg" => "image/jpeg", ".png" => "image/png", ".webp" => "image/webp", ".pdf" => "application/pdf",
+        ".docx" => "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
         _ => "application/octet-stream"
     };
 }

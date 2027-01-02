@@ -5,7 +5,8 @@ import "./account.css";
 
 const ANSWERS = [
   ["What happens after I order?", "You pay a 50% deposit, then send us your photos and text on your order page. A designer makes your keepsake and sends you a proof. When you approve it, we add the delivery cost, you pay the balance, and we print and send it."],
-  ["Where do I send my photos and text?", "On your order page. Open the link in any of our emails about your order. You do not need an account for this."],
+  ["Where do I send my photos and text?", "On your order page. Open the link in any of our emails about your order. You do not need an account for this. You can also upload a Word document (.docx) with your photos and what you want changed on each one."],
+  ["Can I edit my photos before I pay?", "Yes. At checkout, choose to add and edit your photos first. You can download the edited photos once the deposit is paid."],
   ["I lost the link to my order.", <>Use <a href="/track">Find my order</a> with your order number and email address. We email you a new link.</>],
   ["Why do I need a password to approve a proof?", "What you approve is what we print, so we make sure it is really you. Your order page sends you a link to set a password."],
   ["When do I pay for delivery?", "Together with the balance. We work out the cost for your address after you approve the design, and show it before you pay."],

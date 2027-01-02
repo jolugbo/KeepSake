@@ -49,7 +49,7 @@ The rules are in `KeepSake.API/Services/OrderFlow.cs`. Most steps happen by them
 
 | Status | Next step | Who |
 | --- | --- | --- |
-| WaitingForDeposit | Pay the 50% deposit | Customer |
+| WaitingForDeposit | Pay the 50% deposit. Photos can already be added and edited | Customer |
 | WaitingForContent | Send photos and text, then press **I've sent everything** | Customer |
 | InDesign | Choose a designer, upload a proof of each product; for a Travel Book the customer designs it | Team, designer or customer |
 | ProofReview | Approve each product's proof or ask for changes (sign-in needed) | Customer |
@@ -103,13 +103,17 @@ The guest-code link is an unlisted public link, not an access-controlled custome
 ## Photos and text for the designer
 
 - Customers send photos and text on their order page. They upload many JPEG, PNG or WebP photos at once (50 MB and 100 megapixels each, 1,000 per order or event), say what should be done to them, and write the text for the keepsake.
+- Nothing is sent until the customer presses **Send**. Before that, every photo is listed with its own request, and one request can be filled in for all of them.
+- **Word documents** (.docx, up to 100 MB, 20 per order or event): `word-document.js` takes the photos out in the browser and puts each request with its photo. It reads text under a photo, beside it in a table row, above it when the document starts with text and ends with a photo, and Word comments on a photo. The customer checks the result before sending. Text that belongs to no photo becomes general notes. The document itself is stored next to the photos for the designer. Old `.doc` files and documents with macros are refused. Word often shrinks photos, so small ones are flagged.
+- **Before the deposit** customers can add up to 100 photos, edit them in the photo studio and save. The edited photo cannot be downloaded at full size until a payment on the order has succeeded (the API answers 402); they see a small preview. For an event's library, a paid order linked to the event opens the downloads. The rule is `EditsLockedAsync` in `PhotoLibrary.cs`. Photographer links and "new photos" emails also wait for the deposit. A customer can still download their own originals.
+- Checkout offers **Add and edit my photos first**, which places the order without starting a payment.
 - Owners with an event page can also upload to that event's photo library in **My events**. An order uses the library once the owner chooses the event on the order.
 - The library filters by uploader and state, and flags photos under 1200 × 1800 pixels as small for print.
 - These uploads never appear on the guest page. They are stored in `KeepSake.API/App_Data/photos` (set `PrivatePhotoStorage__Path` to move them; include the folder in backups) and served only to the customer, the assigned designer and admins.
-- The photo studio (`/photo-studio/{orderId}`, or `/photo-studio/event/{eventId}` for an event's owner) is open to the assigned designer, admins and the customer. They share one edited version per photo: a save on top of someone else's newer version is refused, and the other side is emailed. It is built on Fabric.js: light and colour sliders, looks, crop, turn, mirror, straighten, spot removal, text, shapes, drawing, undo and redo. Saving repeats the steps on the full-size original. The original file is kept, the steps can be reopened, and the customer can compare versions and ask for another change.
+- The photo studio (`/photo-studio/{orderId}`, or `/photo-studio/event/{eventId}` for an event's owner) is open to the assigned designer, admins and the customer, who can also use the order's private link. They share one edited version per photo: a save on top of someone else's newer version is refused, and the other side is emailed. It is built on Fabric.js: light and colour sliders, looks, crop, turn, mirror, straighten, spot removal, text, shapes, drawing, undo and redo. Saving repeats the steps on the full-size original. The original file is kept, the steps can be reopened, and the customer can compare versions and ask for another change.
 - **Invite your photographer** creates a private upload link for an event's library or for one order, sent by email or copied. No account is needed. A link takes up to 500 photos, works until 60 days after the event (or after today, if later), and can be turned off. Only a hash of it is stored. Photos arrive as "use as it is" until the owner asks for editing.
 - Edited photos are RGB JPEGs (PNG for PNG originals). HEIC and RAW files are not supported.
-- The API applies the `AddPhotoIntakeAndEditing`, `AddPhotographerInvites` and `AddCustomerPhotoEdits` migrations at startup.
+- The API applies the `AddPhotoIntakeAndEditing`, `AddPhotographerInvites`, `AddCustomerPhotoEdits` and `AddPhotoDocuments` migrations at startup.
 
 ## Travel Book editor
 

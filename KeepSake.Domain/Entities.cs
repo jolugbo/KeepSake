@@ -221,6 +221,22 @@ public sealed class Photo : BaseEntity
     public string? PhotographerName { get; set; }
 }
 
+/// <summary>
+/// A Word document the customer sent with their photos and requests. The website takes the photos out of it, each with its request;
+/// the document itself is kept for the designer. It has an EventId or an OrderId, never both.
+/// </summary>
+public sealed class PhotoDocument : BaseEntity
+{
+    public Guid? EventId { get; set; }
+    public Guid? OrderId { get; set; }
+    public string UploaderId { get; set; } = string.Empty;
+    public string FileUrl { get; set; } = string.Empty;
+    public string FileName { get; set; } = string.Empty;
+    public long FileSize { get; set; }
+    /// <summary>Text from the document that belongs to no single photo.</summary>
+    public string? Note { get; set; }
+}
+
 /// <summary>A private upload link for a photographer, for one event or one order. Only a hash of the link's token is kept.</summary>
 public sealed class PhotographerInvite : BaseEntity
 {

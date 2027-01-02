@@ -9,6 +9,11 @@ public sealed class PhotoIntake(KeepSakeDbContext db, PrivatePhotoStorage privat
     public const long MaxPhotoBytes = 50 * 1024 * 1024;
     public const long MaxRequestBytes = MaxPhotoBytes + 2 * 1024 * 1024;
     public const int MaxPhotosPerLibrary = 1000;
+    /// <summary>Anyone can place an order without paying, so an order holds fewer photos until its deposit is paid.</summary>
+    public const int MaxPhotosBeforeDeposit = 100;
+    public const long MaxDocumentBytes = 100 * 1024 * 1024;
+    public const long MaxDocumentRequestBytes = MaxDocumentBytes + 1024 * 1024;
+    public const int MaxDocumentsPerLibrary = 20;
     private const long MaxPreviewBytes = 1024 * 1024;
     private const long MaxPixels = 100_000_000;
 
@@ -22,8 +27,12 @@ public sealed class PhotoIntake(KeepSakeDbContext db, PrivatePhotoStorage privat
             await notifications.PhotosAddedAsync(item.Name, photographer, order, await FindUserAsync(order.DesignerId, token), token);
     }
 
-    public async Task AnnounceToOrderDesignerAsync(Order order, string? photographer, CancellationToken token) =>
+    /// <summary>Says nothing while the deposit is unpaid, because nobody works on the order yet.</summary>
+    public async Task AnnounceToOrderDesignerAsync(Order order, string? photographer, CancellationToken token)
+    {
+        if (order.Status == OrderStatus.WaitingForDeposit) return;
         await notifications.PhotosAddedAsync($"order {order.OrderNumber}", photographer, order, await FindUserAsync(order.DesignerId, token), token);
+    }
 
     private Task<ApplicationUser?> FindUserAsync(string? id, CancellationToken token) =>
         db.Users.AsNoTracking().FirstOrDefaultAsync(user => user.Id == id, token);
@@ -55,6 +64,28 @@ public sealed class PhotoIntake(KeepSakeDbContext db, PrivatePhotoStorage privat
         };
         db.Photos.Add(photo);
         return (photo, null);
+    }
+
+    /// <summary>Checks and stores a Word document. The caller sets the event or order it belongs to.</summary>
+    public async Task<(PhotoDocument? Document, string? Error)> SaveDocumentAsync(IFormFile? file, string? note, string uploaderId, CancellationToken token)
+    {
+        if (file is null || file.Length == 0) return (null, "Choose a Word document to upload.");
+        if (file.Length > MaxDocumentBytes) return (null, "Word documents must be 100 MB or smaller.");
+        var text = note?.Trim();
+        if (text?.Length > 4000) return (null, "Keep the general notes under 4,000 characters.");
+        await using (var stream = file.OpenReadStream())
+            if (!UploadedFileType.IsWordDocument(stream))
+                return (null, "Upload a Word document saved as .docx, without macros. Open older .doc files in Word and save them as .docx first.");
+        var document = new PhotoDocument
+        {
+            UploaderId = uploaderId,
+            FileUrl = await privateStorage.SaveAsync(file, ".docx", token),
+            FileName = ShortName(file),
+            FileSize = file.Length,
+            Note = string.IsNullOrEmpty(text) ? null : text
+        };
+        db.PhotoDocuments.Add(document);
+        return (document, null);
     }
 
     /// <summary>The browser makes the small preview. Without a usable one, the full file is shown instead.</summary>

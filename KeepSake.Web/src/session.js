@@ -27,7 +27,7 @@ export function saveSession(result) {
 let orderToken = "";
 /** Lets this page act for one order through its private link, without a sign-in. */
 export const openOrderLink = (token) => { orderToken = token || ""; };
-export const hasOrderLink = () => Boolean(orderToken);
+export const orderLink = () => orderToken;
 
 export function clearSession() {
   localStorage.removeItem(SESSION_KEY);
@@ -86,6 +86,16 @@ export async function apiRequest(path, { blob = false, headers, ...options } = {
     throw error;
   }
   return result;
+}
+
+/** Saves a downloaded file under the given name. */
+export function saveFile(blob, name) {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = name;
+  link.click();
+  window.setTimeout(() => URL.revokeObjectURL(url), 10000);
 }
 
 export const fileUrl = (url) => (url?.startsWith("http") ? url : `${API_BASE}${url}`);

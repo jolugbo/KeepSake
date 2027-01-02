@@ -130,7 +130,8 @@ public sealed class NotificationService(KeepSakeDbContext db, IConfiguration con
         ];
         Queue("Order received", order.CustomerEmail, $"We received your order {order.OrderNumber}", New()
             .Heading("Thank you for your order").Greeting(order.CustomerName)
-            .Paragraph($"We received order {order.OrderNumber}. Work begins once the deposit is paid. If you have already paid, your receipt follows separately.")
+            .Paragraph($"We received order {order.OrderNumber}. Work begins once the deposit is paid. If you have already paid, your receipt follows separately."
+                + (order.Items.Any(item => item.DesignKind != DesignKind.Copy) ? " You can already add your photos, or a Word document with photos and requests, and edit them on your order page." : ""))
             .Details([.. items, .. totals])
             .Button("Open your order", Path("/track", "token", trackingToken))
             .Note("Prices include VAT. Delivery is charged separately: we add it to the balance before you pay it. The link is private to your order."), order.Id);

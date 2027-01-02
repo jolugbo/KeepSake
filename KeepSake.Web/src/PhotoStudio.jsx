@@ -2,23 +2,28 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import PhotoImage from "./PhotoImage.jsx";
 import { PhotoState } from "./PhotoLibrary.jsx";
 import { ADJUSTMENTS, CROPS, LOOKS, PhotoEditor } from "./photo-editor.js";
-import { isSmall, loadImage, photoBlob, printSize } from "./photo-files.js";
-import { apiRequest, clearSession, getSession, goToLogin, homeFor, isAdmin, isDesigner } from "./session.js";
+import WordDocuments from "./WordDocuments.jsx";
+import { downloadPhoto, isSmall, loadImage, photoBlob, printSize } from "./photo-files.js";
+import { apiRequest, clearSession, getSession, goToLogin, homeFor, isAdmin, isDesigner, openOrderLink } from "./session.js";
 import "./photo-studio.css";
 
 const MAX_PNG_BYTES = 90 * 1024 * 1024;
 const FONTS = ["Alegreya", "Fira Sans"];
 
-/** /photo-studio/{order} for the designer, admins and the order's customer; /photo-studio/event/{event} for the event's owner. */
+/**
+ * /photo-studio/{order} for the designer, admins and the order's customer, who can also use the order's private link (?token=…);
+ * /photo-studio/event/{event} for the event's owner.
+ */
 async function loadJob() {
   const [, , first = "", second = ""] = window.location.pathname.split("/");
   if (first !== "event") return apiRequest(`/api/v1/photos/orders/${encodeURIComponent(first)}`);
   const [item, photos] = await Promise.all(["events", "photos/events"].map((path) => apiRequest(`/api/v1/${path}/${encodeURIComponent(second)}`)));
-  return { eventName: item.name, photos: photos.filter((photo) => photo.status === 1) };
+  return { eventName: item.name, photos: photos.photos.filter((photo) => photo.status === 1), documents: photos.documents };
 }
 
 export default function PhotoStudio() {
   const [session] = useState(getSession);
+  const [token] = useState(() => new URLSearchParams(window.location.search).get("token") || "");
   const staff = isAdmin(session) || isDesigner(session);
   const [job, setJob] = useState(null);
   const [photoId, setPhotoId] = useState(() => new URLSearchParams(window.location.search).get("photo") || "");
@@ -26,13 +31,14 @@ export default function PhotoStudio() {
   const dirty = useRef(false);
 
   useEffect(() => {
-    if (!session) { goToLogin(); return; }
+    if (!session && !token) { goToLogin(); return; }
+    openOrderLink(token);
     loadJob().then((result) => {
       setJob(result);
       setPhotoId((current) => result.photos.some((photo) => photo.id === current) ? current
         : (result.photos.find((photo) => photo.needsEditing) || result.photos[0])?.id || "");
     }).catch((requestError) => {
-      if (requestError.status === 401) { clearSession(); goToLogin(); return; }
+      if (requestError.status === 401 && !token) { clearSession(); goToLogin(); return; }
       setError(requestError.status === 404 ? staff ? "This order is not assigned to you, or it no longer exists." : "We could not find these photos in your account." : requestError.message);
     });
   }, []);
@@ -41,7 +47,9 @@ export default function PhotoStudio() {
     window.addEventListener("beforeunload", warn);
     return () => window.removeEventListener("beforeunload", warn);
   }, []);
-  if (!session) return null;
+  if (!session && !token) return null;
+  const [, , first] = window.location.pathname.split("/");
+  const back = staff ? homeFor(session) : token ? `/track?token=${encodeURIComponent(token)}` : first === "event" ? "/account" : `/order/${first}`;
 
   const choose = (id) => {
     if (id === photoId || (dirty.current && !window.confirm("Leave this photo without saving your changes?"))) return;
@@ -52,20 +60,21 @@ export default function PhotoStudio() {
   const waiting = job?.photos.filter((item) => item.needsEditing).length;
   return <main className="studio">
     <aside className="studio-rail">
-      <a href={homeFor(session)}>← Back</a>
+      <a href={back}>← {staff || first === "event" ? "Back" : "Back to your order"}</a>
       {job && <><h1>{job.eventName || job.customerName}</h1><p>{job.orderNumber ? `Order ${job.orderNumber}. ` : ""}{waiting ? `${waiting} of ${job.photos.length} photos to edit.` : "No photos are waiting for editing."}</p>
         <ul>{job.photos.map((item) => <li key={item.id}><button type="button" aria-current={item.id === photoId} aria-label={`Edit ${item.fileName}`} onClick={() => choose(item.id)}>
-          <PhotoImage photo={item} version={item.editedAt ? "edited-preview" : "preview"} alt="" /><PhotoState photo={item} /></button></li>)}</ul></>}
+          <PhotoImage photo={item} version={item.editedAt ? "edited-preview" : "preview"} alt="" /><PhotoState photo={item} /></button></li>)}</ul>
+        <WordDocuments documents={job.documents} /></>}
     </aside>
     {error ? <p className="studio-message" role="alert">{error}</p>
       : !job ? <p className="studio-message">Opening the photo studio…</p>
         : !photo ? <p className="studio-message">{staff ? "The customer has not uploaded any photos for this order yet." : "There are no photos to edit here yet. Go back to your account to upload some."}</p>
-          : <Workbench key={photo.id} photo={photo} staff={staff} onDirty={(value) => { dirty.current = value; }}
+          : <Workbench key={photo.id} photo={photo} staff={staff} back={back} onDirty={(value) => { dirty.current = value; }}
             onSaved={(next) => setJob((current) => ({ ...current, photos: current.photos.map((item) => item.id === next.id ? next : item) }))} />}
   </main>;
 }
 
-function Workbench({ photo, staff, onDirty, onSaved }) {
+function Workbench({ photo, staff, back, onDirty, onSaved }) {
   const stage = useRef(null);
   const holder = useRef(null);
   const editor = useRef(null);
@@ -130,19 +139,12 @@ function Workbench({ photo, staff, onDirty, onSaved }) {
       basedOn.current = next.editedAt;
       current.markSaved(result.layoutJson);
       onSaved(next);
-      setMessage(staff ? "Saved. The customer can see your edited version." : "Saved. Your designer will use this version.");
+      setMessage(staff ? "Saved. The customer can see your edited version." : next.editsLocked ? "Saved. Once the deposit is paid, your designer uses this version." : "Saved. Your designer will use this version.");
     } catch (requestError) { setError(`Not saved: ${requestError.message}`); }
     finally { setSaving(false); }
   });
   const download = async () => {
-    try {
-      const url = URL.createObjectURL(await photoBlob(photo, "edited"));
-      const link = document.createElement("a");
-      link.href = url;
-      link.download = photo.fileName.replace(/(\.\w+)?$/, "-edited$1");
-      link.click();
-      window.setTimeout(() => URL.revokeObjectURL(url), 10000);
-    } catch (requestError) { setError(requestError.message); }
+    try { await downloadPhoto(photo, "edited"); } catch (requestError) { setError(requestError.message); }
   };
   const crop = (key) => run((current) => {
     setRatio(key);
@@ -165,10 +167,11 @@ function Workbench({ photo, staff, onDirty, onSaved }) {
           <button type="button" disabled={!ready} aria-label="Zoom out" onClick={() => run((current) => current.setZoom(current.zoom / 1.25))}>−</button>
           <button type="button" disabled={!ready} onClick={fit}>Fit</button>
           <button type="button" disabled={!ready} aria-label="Zoom in" onClick={() => run((current) => current.setZoom(current.zoom * 1.25))}>+</button>
-          {photo.editedAt && <button type="button" disabled={saving} onClick={download}>Download edited</button>}
+          {photo.editedAt && !photo.editsLocked && <button type="button" disabled={saving} onClick={download}>Download edited</button>}
           <button type="button" className="primary" disabled={!ready || saving || state.cropping || (!state.dirty && Boolean(photo.editedAt) && !photo.needsEditing)} onClick={save}>{saving ? "Saving full size…" : "Save"}</button>
         </div>
       </header>
+      {photo.editsLocked && <p className="studio-note">You can edit and save now. Downloading the edited photo opens once the deposit is paid. <a href={back}>Go to payment</a></p>}
       {photo.editNote && <p className="studio-note"><strong>{staff ? "The customer asks:" : "Your instructions:"}</strong> {photo.editNote}</p>}
       {photo.editedAt && photo.editedByCustomer === staff && <p className="studio-note">{staff ? "The customer edited this photo. You are continuing from their version." : "Your designer edited this photo. You are continuing from their version."}</p>}
       {error && <p className="studio-note error" role="alert">{error}</p>}
