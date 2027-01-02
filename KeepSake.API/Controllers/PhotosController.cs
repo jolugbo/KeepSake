@@ -37,7 +37,9 @@ public sealed class PhotosController(
         if (!await CanManageEventAsync(eventId, cancellationToken)) return NotFound();
         var photos = await db.Photos.AsNoTracking().Where(x => x.EventId == eventId && (!status.HasValue || x.Status == status))
             .OrderByDescending(x => x.CreatedAt).ToListAsync(cancellationToken);
-        return Ok(photos.Select(PhotoLibrary.ToResponse));
+        var documents = await db.PhotoDocuments.AsNoTracking().Where(x => x.EventId == eventId).OrderByDescending(x => x.CreatedAt).ToListAsync(cancellationToken);
+        var locked = !IsAdmin && await library.EditsLockedAsync(eventId, null, cancellationToken);
+        return Ok(new { photos = photos.Select(photo => PhotoLibrary.ToResponse(photo, locked)), documents = documents.Select(PhotoLibrary.ToResponse) });
     }
 
     /// <summary>Everything the order's designer works from. Open to the customer, the assigned designer and admins.</summary>
@@ -48,9 +50,16 @@ public sealed class PhotosController(
         var order = await db.Orders.AsNoTracking().FirstOrDefaultAsync(x => x.Id == orderId, cancellationToken);
         if (order is null || !(IsAdmin || IsAssignedDesigner(order) || await access.CanOpenAsync(order, cancellationToken))) return NotFound();
         var photos = await library.ForOrderAsync(order, cancellationToken);
+        var documents = await library.DocumentsForOrderAsync(order, cancellationToken);
+        var staff = IsAdmin || IsAssignedDesigner(order);
         // Someone who ordered from another person's event page, or who only has the private link, sees the photos sent with this order.
-        if (!IsAdmin && !IsAssignedDesigner(order) && !(access.IsCustomer(order) && await db.Events.AnyAsync(x => x.Id == order.EventId && x.OwnerId == order.CustomerId, cancellationToken)))
+        if (!staff && !(access.IsCustomer(order) && await db.Events.AnyAsync(x => x.Id == order.EventId && x.OwnerId == order.CustomerId, cancellationToken)))
+        {
             photos.RemoveAll(photo => photo.OrderId != order.Id);
+            documents.RemoveAll(document => document.OrderId != order.Id);
+        }
+        var orderLocked = !staff && await library.EditsLockedAsync(null, order.Id, cancellationToken);
+        var eventLocked = !staff && order.EventId is { } eventId && await library.EditsLockedAsync(eventId, null, cancellationToken);
         return Ok(new
         {
             order.Id,
@@ -58,7 +67,8 @@ public sealed class PhotosController(
             order.EventName,
             order.CustomerName,
             order.ContentText,
-            photos = photos.Select(PhotoLibrary.ToResponse)
+            photos = photos.Select(photo => PhotoLibrary.ToResponse(photo, photo.OrderId is null ? eventLocked : orderLocked)),
+            documents = documents.Select(PhotoLibrary.ToResponse)
         });
     }
 
@@ -80,7 +90,7 @@ public sealed class PhotosController(
 
         await intake.AnnounceToEventDesignersAsync(item, null, cancellationToken);
         await db.SaveChangesAsync(cancellationToken);
-        return Created($"/api/v1/photos/{photo.Id}/file", PhotoLibrary.ToResponse(photo));
+        return Created($"/api/v1/photos/{photo.Id}/file", await DescribeAsync(photo, cancellationToken));
     }
 
     /// <summary>Adds a photo to one order, for customers without an event page.</summary>
@@ -95,14 +105,83 @@ public sealed class PhotosController(
         var order = await db.Orders.AsNoTracking().FirstOrDefaultAsync(x => x.Id == orderId, cancellationToken);
         if (order is null || !(IsAdmin || await access.CanOpenAsync(order, cancellationToken))) return NotFound();
         if (OrderFlow.IsClosed(order)) return Conflict("This order is closed.");
-        if (await db.Photos.CountAsync(x => x.OrderId == orderId, cancellationToken) >= PhotoIntake.MaxPhotosPerLibrary)
-            return Conflict($"This order is full. It holds up to {PhotoIntake.MaxPhotosPerLibrary} photos.");
+        var unpaid = order.Status == OrderStatus.WaitingForDeposit;
+        var limit = unpaid ? PhotoIntake.MaxPhotosBeforeDeposit : PhotoIntake.MaxPhotosPerLibrary;
+        if (await db.Photos.CountAsync(x => x.OrderId == orderId, cancellationToken) >= limit)
+            return Conflict(unpaid ? $"You can add up to {limit} photos before the deposit is paid. Pay the deposit to add more." : $"This order is full. It holds up to {limit} photos.");
         var (photo, error) = await intake.SaveAsync(uploadFile, preview, editNote, UserId.Length > 0 ? UserId : "customer", true, cancellationToken);
         if (photo is null) return BadRequest(error);
         photo.OrderId = orderId;
         await intake.AnnounceToOrderDesignerAsync(order, null, cancellationToken);
         await db.SaveChangesAsync(cancellationToken);
-        return Created($"/api/v1/photos/{photo.Id}/file", PhotoLibrary.ToResponse(photo));
+        return Created($"/api/v1/photos/{photo.Id}/file", await DescribeAsync(photo, cancellationToken));
+    }
+
+    /// <summary>Adds a Word document with photos and requests to an event library, for the designer.</summary>
+    [HttpPost("events/{eventId:guid}/documents")]
+    [RequestSizeLimit(PhotoIntake.MaxDocumentRequestBytes)]
+    [Consumes("multipart/form-data")]
+    public async Task<IActionResult> UploadDocumentToEvent(Guid eventId, IFormFile? uploadFile, [FromForm] string? note, CancellationToken cancellationToken)
+    {
+        if (!await CanManageEventAsync(eventId, cancellationToken)) return NotFound();
+        var item = await db.Events.AsNoTracking().FirstAsync(x => x.Id == eventId, cancellationToken);
+        if (item.Status is EventStatus.Completed or EventStatus.Cancelled) return Conflict("This event is closed.");
+        if (await db.PhotoDocuments.CountAsync(x => x.EventId == eventId, cancellationToken) >= PhotoIntake.MaxDocumentsPerLibrary)
+            return Conflict($"This library holds up to {PhotoIntake.MaxDocumentsPerLibrary} Word documents. Delete one you no longer need.");
+        var (document, error) = await intake.SaveDocumentAsync(uploadFile, note, UserId, cancellationToken);
+        if (document is null) return BadRequest(error);
+        document.EventId = eventId;
+        await intake.AnnounceToEventDesignersAsync(item, null, cancellationToken);
+        await db.SaveChangesAsync(cancellationToken);
+        return Created($"/api/v1/photos/documents/{document.Id}/file", PhotoLibrary.ToResponse(document));
+    }
+
+    /// <summary>Adds a Word document with photos and requests to one order, for the designer.</summary>
+    [AllowAnonymous]
+    [HttpPost("orders/{orderId:guid}/documents")]
+    [EnableRateLimiting("order-upload")]
+    [RequestSizeLimit(PhotoIntake.MaxDocumentRequestBytes)]
+    [Consumes("multipart/form-data")]
+    public async Task<IActionResult> UploadDocumentToOrder(Guid orderId, IFormFile? uploadFile, [FromForm] string? note, CancellationToken cancellationToken)
+    {
+        var order = await db.Orders.AsNoTracking().FirstOrDefaultAsync(x => x.Id == orderId, cancellationToken);
+        if (order is null || !(IsAdmin || await access.CanOpenAsync(order, cancellationToken))) return NotFound();
+        if (OrderFlow.IsClosed(order)) return Conflict("This order is closed.");
+        if (await db.PhotoDocuments.CountAsync(x => x.OrderId == orderId, cancellationToken) >= PhotoIntake.MaxDocumentsPerLibrary)
+            return Conflict($"This order holds up to {PhotoIntake.MaxDocumentsPerLibrary} Word documents. Delete one you no longer need.");
+        var (document, error) = await intake.SaveDocumentAsync(uploadFile, note, UserId.Length > 0 ? UserId : "customer", cancellationToken);
+        if (document is null) return BadRequest(error);
+        document.OrderId = orderId;
+        await intake.AnnounceToOrderDesignerAsync(order, null, cancellationToken);
+        await db.SaveChangesAsync(cancellationToken);
+        return Created($"/api/v1/photos/documents/{document.Id}/file", PhotoLibrary.ToResponse(document));
+    }
+
+    /// <summary>Downloads a Word document, for the customer, the assigned designer and admins.</summary>
+    [AllowAnonymous]
+    [HttpGet("documents/{id:guid}/file")]
+    public async Task<IActionResult> DownloadDocument(Guid id, CancellationToken cancellationToken)
+    {
+        var document = await db.PhotoDocuments.AsNoTracking().FirstOrDefaultAsync(x => x.Id == id, cancellationToken);
+        if (document is null || !(await library.CanManageAsync(User, document.EventId, document.OrderId, cancellationToken) ||
+            await CanDesignFromAsync(document, cancellationToken))) return NotFound();
+        if (privateStorage.Open(document.FileUrl) is not { } stream) return NotFound("This document is no longer available.");
+        Response.Headers.XContentTypeOptions = "nosniff";
+        Response.Headers.CacheControl = "private, no-store";
+        return File(stream, UploadedFileType.ContentType(document.FileUrl), document.FileName);
+    }
+
+    /// <summary>Deletes a Word document. The photos that came out of it stay.</summary>
+    [AllowAnonymous]
+    [HttpDelete("documents/{id:guid}")]
+    public async Task<IActionResult> DeleteDocument(Guid id, CancellationToken cancellationToken)
+    {
+        var document = await db.PhotoDocuments.FindAsync([id], cancellationToken);
+        if (document is null || !await library.CanManageAsync(User, document.EventId, document.OrderId, cancellationToken)) return NotFound();
+        db.PhotoDocuments.Remove(document);
+        await db.SaveChangesAsync(cancellationToken);
+        privateStorage.Delete(document.FileUrl);
+        return NoContent();
     }
 
     [AllowAnonymous]
@@ -152,7 +231,7 @@ public sealed class PhotosController(
         photo.Status = approved ? PhotoStatus.Approved : PhotoStatus.Rejected;
         photo.RejectionReason = approved ? null : "Rejected during review.";
         await db.SaveChangesAsync(cancellationToken);
-        return Ok(PhotoLibrary.ToResponse(photo));
+        return Ok(await DescribeAsync(photo, cancellationToken));
     }
 
     /// <summary>The owner says what should be done to a photo, or that it can be used as it is.</summary>
@@ -175,7 +254,7 @@ public sealed class PhotosController(
                 if (await FindUserAsync(order.DesignerId, cancellationToken) is { } designer)
                     await notifications.PhotoChangesRequestedAsync(photo, order, designer, cancellationToken);
         await db.SaveChangesAsync(cancellationToken);
-        return Ok(PhotoLibrary.ToResponse(photo));
+        return Ok(await DescribeAsync(photo, cancellationToken));
     }
 
     /// <summary>Deletes a photo the owner uploaded, with its edits. Guest photos are rejected instead.</summary>
@@ -192,7 +271,10 @@ public sealed class PhotosController(
         return NoContent();
     }
 
-    /// <summary>Downloads a photo. Version is original, preview, edited or edited-preview.</summary>
+    /// <summary>
+    /// Downloads a photo. Version is original, preview, edited or edited-preview.
+    /// A customer who has not paid anything yet sees their edit only as the small preview.
+    /// </summary>
     [AllowAnonymous]
     [HttpGet("{id:guid}/file")]
     public async Task<IActionResult> Download(Guid id, [FromQuery] string version = "original", CancellationToken cancellationToken = default)
@@ -208,6 +290,8 @@ public sealed class PhotosController(
             _ => null
         };
         if (fileName is null) return NotFound("This version does not exist.");
+        if (fileName == photo.EditedFile && await EditsLockedAsync(photo, cancellationToken))
+            return StatusCode(StatusCodes.Status402PaymentRequired, "Your edited photo is saved. You can download it once the deposit is paid.");
         // Guest photos live in the public gallery folder, everything else in private storage.
         var stream = !photo.IsPrivate && fileName == photo.FileUrl
             ? await storage.OpenAsync(Path.GetFileName(fileName), cancellationToken)
@@ -219,6 +303,7 @@ public sealed class PhotosController(
     }
 
     /// <summary>The saved editing steps, so the designer or the customer can carry on from them.</summary>
+    [AllowAnonymous]
     [HttpGet("{id:guid}/edit")]
     public async Task<IActionResult> GetEdit(Guid id, CancellationToken cancellationToken)
     {
@@ -231,7 +316,9 @@ public sealed class PhotosController(
     /// Saves an edited version next to the original, which stays unchanged. The designer and the customer share one version,
     /// so basedOn carries the editedAt value the edit started from, and a save on top of a newer version is refused.
     /// </summary>
+    [AllowAnonymous]
     [HttpPut("{id:guid}/edit")]
+    [EnableRateLimiting("order-upload")]
     [RequestSizeLimit(MaxEditedBytes + 4 * 1024 * 1024)]
     [Consumes("multipart/form-data")]
     public async Task<IActionResult> SaveEdit(Guid id, IFormFile? uploadFile, IFormFile? preview,
@@ -258,13 +345,13 @@ public sealed class PhotosController(
         photo.EditedPreviewFile = await intake.SavePreviewAsync(preview, cancellationToken);
         photo.EditLayoutJson = layoutJson;
         photo.EditedAt = photo.UpdatedAt = DateTime.UtcNow;
-        photo.EditedById = UserId;
+        photo.EditedById = UserId.Length > 0 ? UserId : "customer";
         photo.EditedByCustomer = asCustomer;
         if (asCustomer) await NotifyDesignersAsync(photo, cancellationToken);
         else await NotifyOwnerAsync(photo, cancellationToken);
         await db.SaveChangesAsync(cancellationToken);
         privateStorage.Delete(oldFile, oldPreview);
-        return Ok(PhotoLibrary.ToResponse(photo));
+        return Ok(await DescribeAsync(photo, cancellationToken));
     }
 
     [AllowAnonymous]
@@ -288,6 +375,20 @@ public sealed class PhotosController(
         var userId = UserId;
         return User.IsInRole("Designer") && await library.DesignJobs(photo).AnyAsync(order => order.DesignerId == userId, token);
     }
+
+    private async Task<bool> CanDesignFromAsync(PhotoDocument document, CancellationToken token)
+    {
+        var userId = UserId;
+        return User.IsInRole("Designer") && await db.Orders.AnyAsync(order => order.DesignerId == userId && order.Status != OrderStatus.Cancelled &&
+            (order.Id == document.OrderId || (document.EventId != null && order.EventId == document.EventId && order.CustomerId != "" &&
+                db.Events.Any(item => item.Id == order.EventId && item.OwnerId == order.CustomerId))), token);
+    }
+
+    private async Task<bool> EditsLockedAsync(Photo photo, CancellationToken token) =>
+        !IsAdmin && await library.EditsLockedAsync(photo.EventId, photo.OrderId, token) && !await CanDesignAsync(photo, token);
+
+    private async Task<object> DescribeAsync(Photo photo, CancellationToken token) =>
+        PhotoLibrary.ToResponse(photo, await EditsLockedAsync(photo, token));
 
     private async Task<bool> IsClosedAsync(Photo photo, CancellationToken token) => photo.EventId is { } eventId
         ? await db.Events.AnyAsync(x => x.Id == eventId && (x.Status == EventStatus.Completed || x.Status == EventStatus.Cancelled), token)

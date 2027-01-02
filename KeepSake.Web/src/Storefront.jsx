@@ -247,6 +247,10 @@ function CheckoutPage({ cart, setCart, count }) {
       });
       sessionStorage.setItem("keepsake-current-order", `/track?token=${encodeURIComponent(order.trackingToken)}`);
       setCart([]);
+      if (event.nativeEvent.submitter?.value === "photos") {
+        window.location.assign(`/track?token=${encodeURIComponent(order.trackingToken)}#photos`);
+        return;
+      }
       const payment = await api(`/api/v1/payments/orders/${order.orderId}/initialize`, {
         method: "POST",
         body: JSON.stringify({ purpose: 0, trackingToken: order.trackingToken }),
@@ -290,6 +294,7 @@ function CheckoutPage({ cart, setCart, count }) {
         <div className="checkout-consent"><span>✓</span><p>Pay a 50% deposit today. {eventId ? "Next, we add the delivery cost and email you the balance. Then your copy goes to print." : "Next, you send us your photos and text. The balance and delivery are due once you have approved your design."}</p></div>
         <p className="vat-note">All catalogue prices include VAT. Delivery is a separate cost.</p>
         <button className="store-button" disabled={busy || hasUnpricedItems || overLimitProducts.length > 0}>{busy ? "Creating your secure order…" : `Pay deposit · ${money(Math.round(total * 50) / 100)}`} <span>→</span></button>
+        {!eventId && <div className="checkout-later"><button className="account-button" value="photos" disabled={busy || hasUnpricedItems || overLimitProducts.length > 0}>Add and edit my photos first</button><p>This places your order without paying. You pay the deposit from your order page.</p></div>}
       </form><aside className="cart-summary checkout-summary"><p className="store-kicker">YOUR ORDER</p>{cart.map((item) => <div key={item.key}><span>{item.product.name} · {selectedPriceOption(item.product, item)?.name || "Unconfirmed price"} × {item.quantity}</span><strong>{unitPrice(item.product, item) == null ? "Price pending" : money(unitPrice(item.product, item) * item.quantity)}</strong></div>)}<div><span>Subtotal</span><strong>{money(subtotal)}</strong></div>{discount > 0 && <div><span>Event guest discount ({discountPercent}%)</span><strong>−{money(discount)}</strong></div>}<div className="summary-total"><span>Order total</span><strong>{money(total)}</strong></div><div><span>Due today (50%)</span><strong>{money(Math.round(total * 50) / 100)}</strong></div><p>Final prices and guest discounts are recalculated by the server before your order is saved.</p><p className="vat-note">All prices include VAT. Delivery is separate.</p></aside></div>}
   </main></Shell>;
 }

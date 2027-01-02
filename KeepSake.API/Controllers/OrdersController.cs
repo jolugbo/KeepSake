@@ -302,7 +302,8 @@ public sealed class OrdersController(
         if (order is null || !await access.CanOpenAsync(order, cancellationToken)) return NotFound();
         if (order.Status == OrderStatus.WaitingForDeposit) return Conflict("Pay the deposit first.");
         if (order.Status != OrderStatus.WaitingForContent) return Ok(new { order.Id, order.ContentSentAt });
-        if (order.ContentText is null && (await library.ForOrderAsync(order, cancellationToken)).Count == 0)
+        if (order.ContentText is null && (await library.ForOrderAsync(order, cancellationToken)).Count == 0 &&
+            (await library.DocumentsForOrderAsync(order, cancellationToken)).Count == 0)
             return BadRequest("Add some photos or text first.");
         order.ContentSentAt = DateTime.UtcNow;
         OrderFlow.Settle(order, await FindBookAsync(order, cancellationToken));

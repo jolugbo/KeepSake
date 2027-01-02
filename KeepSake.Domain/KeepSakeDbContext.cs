@@ -19,6 +19,7 @@ public sealed class KeepSakeDbContext(DbContextOptions<KeepSakeDbContext> option
     public DbSet<Enquiry> Enquiries => Set<Enquiry>();
     public DbSet<Payment> Payments => Set<Payment>();
     public DbSet<Photo> Photos => Set<Photo>();
+    public DbSet<PhotoDocument> PhotoDocuments => Set<PhotoDocument>();
     public DbSet<PhotographerInvite> PhotographerInvites => Set<PhotographerInvite>();
     public DbSet<Proof> Proofs => Set<Proof>();
     public DbSet<PrintFile> PrintFiles => Set<PrintFile>();
@@ -89,6 +90,10 @@ public sealed class KeepSakeDbContext(DbContextOptions<KeepSakeDbContext> option
         builder.Entity<Photo>().HasOne<Order>().WithMany().HasForeignKey(x => x.OrderId).OnDelete(DeleteBehavior.Cascade);
         builder.Entity<Photo>().Property(x => x.PhotographerName).HasMaxLength(100);
         builder.Entity<Photo>().HasIndex(x => x.PhotographerInviteId);
+        builder.Entity<PhotoDocument>().HasOne<Event>().WithMany().HasForeignKey(x => x.EventId).OnDelete(DeleteBehavior.Cascade);
+        builder.Entity<PhotoDocument>().HasOne<Order>().WithMany().HasForeignKey(x => x.OrderId).OnDelete(DeleteBehavior.Cascade);
+        builder.Entity<PhotoDocument>().Property(x => x.FileName).HasMaxLength(200);
+        builder.Entity<PhotoDocument>().Property(x => x.Note).HasMaxLength(4000);
         builder.Entity<PhotographerInvite>().HasIndex(x => x.TokenHash).IsUnique();
         builder.Entity<PhotographerInvite>().Property(x => x.TokenHash).HasMaxLength(64);
         builder.Entity<PhotographerInvite>().Property(x => x.PhotographerName).HasMaxLength(100);

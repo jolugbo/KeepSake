@@ -13,13 +13,35 @@ public sealed class PhotoLibrary(KeepSakeDbContext db, OrderAccess access)
     /// </summary>
     public async Task<List<Photo>> ForOrderAsync(Order order, CancellationToken token)
     {
-        var ownerOrder = order.EventId.HasValue && order.CustomerId.Length > 0 &&
-            await db.Events.AnyAsync(x => x.Id == order.EventId && x.OwnerId == order.CustomerId, token);
+        var ownerOrder = await IsOwnersOrderAsync(order, token);
         return await db.Photos.AsNoTracking()
             .Where(x => x.OrderId == order.Id || (order.EventId != null && x.EventId == order.EventId &&
                 x.Status == PhotoStatus.Approved && (ownerOrder || !x.IsPrivate)))
             .OrderByDescending(x => x.CreatedAt).ToListAsync(token);
     }
+
+    /// <summary>The Word documents sent with the order, and those of the linked event when the order is its owner's.</summary>
+    public async Task<List<PhotoDocument>> DocumentsForOrderAsync(Order order, CancellationToken token)
+    {
+        var ownerOrder = await IsOwnersOrderAsync(order, token);
+        return await db.PhotoDocuments.AsNoTracking()
+            .Where(x => x.OrderId == order.Id || (ownerOrder && x.EventId == order.EventId))
+            .OrderByDescending(x => x.CreatedAt).ToListAsync(token);
+    }
+
+    private async Task<bool> IsOwnersOrderAsync(Order order, CancellationToken token) =>
+        order.EventId.HasValue && order.CustomerId.Length > 0 &&
+        await db.Events.AnyAsync(x => x.Id == order.EventId && x.OwnerId == order.CustomerId, token);
+
+    /// <summary>
+    /// True until the customer has paid something. They can edit photos before that, but not download the result.
+    /// For an event's library, any order its owner linked to the event counts.
+    /// </summary>
+    public async Task<bool> EditsLockedAsync(Guid? eventId, Guid? orderId, CancellationToken token) =>
+        !await db.Orders.AnyAsync(order =>
+            (orderId != null ? order.Id == orderId
+                : order.EventId == eventId && order.CustomerId != "" && db.Events.Any(item => item.Id == eventId && item.OwnerId == order.CustomerId)) &&
+            order.Payments.Any(payment => payment.Status == PaymentStatus.Successful), token);
 
     /// <summary>The designer's active orders that this photo belongs to.</summary>
     public IQueryable<Order> DesignJobs(Photo photo) => db.Orders.Where(order =>
@@ -42,7 +64,21 @@ public sealed class PhotoLibrary(KeepSakeDbContext db, OrderAccess access)
     public static bool NeedsEditing(Photo photo) =>
         photo.EditRequestedAt.HasValue && (photo.EditedAt is null || photo.EditedAt < photo.EditRequestedAt);
 
-    public static object ToResponse(Photo photo) => new
+    public static object ToResponse(PhotoDocument document) => new
+    {
+        document.Id,
+        document.EventId,
+        document.OrderId,
+        document.FileName,
+        document.FileSize,
+        document.Note,
+        document.CreatedAt
+    };
+
+    public static object ToResponse(Photo photo) => ToResponse(photo, false);
+
+    /// <summary>Set editsLocked when the reader is a customer who has not paid anything yet.</summary>
+    public static object ToResponse(Photo photo, bool editsLocked) => new
     {
         photo.Id,
         photo.EventId,
@@ -60,6 +96,7 @@ public sealed class PhotoLibrary(KeepSakeDbContext db, OrderAccess access)
         photo.EditNote,
         needsEditing = NeedsEditing(photo),
         photo.EditedAt,
-        photo.EditedByCustomer
+        photo.EditedByCustomer,
+        editsLocked
     };
 }

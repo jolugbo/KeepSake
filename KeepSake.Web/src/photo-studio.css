@@ -13,6 +13,7 @@
 .studio-rail li button { position:relative; display:block; width:100%; padding:0; border:2px solid transparent; overflow:hidden; background:#eceaf0; }
 .studio-rail li button[aria-current=true] { border-color:var(--brand-plum,#8a3f7a); }
 .studio-rail .photo-image,.studio-rail img { display:block; width:100%; aspect-ratio:4/3; object-fit:cover; }
+.studio-rail .word-documents { margin-top:18px; }
 .studio-message { grid-column:2/-1; place-self:center; padding:24px; }
 .studio-main { display:flex; flex-direction:column; min-width:0; min-height:0; }
 .studio-bar { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px 18px; padding:10px 16px; background:#fff; border-bottom:1px solid var(--line); }
@@ -20,6 +21,7 @@
 .studio-bar small { color:#5b6378; font-size:13px; }
 .studio-actions,.studio-buttons { display:flex; flex-wrap:wrap; gap:6px; }
 .studio-note { margin:0; padding:9px 16px; border-bottom:1px solid var(--line); background:#fff7e0; overflow-wrap:anywhere; }
+.studio-note a { color:var(--brand-plum,#8a3f7a); text-decoration:underline; }
 .studio-note[role=status] { background:var(--brand-lilac-mist,#f4eef3); }
 .studio-note.error { background:#ffe1da; }
 .studio-stage { position:relative; flex:1; display:grid; min-height:0; overflow:auto; }

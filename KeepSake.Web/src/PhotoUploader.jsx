@@ -5,8 +5,7 @@ import "./photo-library.css";
 const MAX_BYTES = 50 * 1024 * 1024;
 
 /** Uploads many photos, two at a time, each with a small preview made here. The caller sends the form. */
-export default function PhotoUploader({ send, withNote = false }) {
-  const [note, setNote] = useState("");
+export default function PhotoUploader({ send }) {
   const [progress, setProgress] = useState(null);
   const [failed, setFailed] = useState([]);
   const [over, setOver] = useState(false);
@@ -25,7 +24,6 @@ export default function PhotoUploader({ send, withNote = false }) {
     form.append("uploadFile", file);
     const preview = await loadImage(file).then(makePreview).catch(() => null);
     if (preview) form.append("preview", preview, "preview.jpg");
-    if (note.trim()) form.append("editNote", note.trim());
     await send(form);
   };
   const upload = async (files) => {
@@ -43,15 +41,11 @@ export default function PhotoUploader({ send, withNote = false }) {
     };
     await Promise.all([worker(), worker()]);
     setFailed(errors);
-    if (!errors.length) setNote("");
     if (input.current) input.current.value = "";
   };
   return <div className={`photo-uploader${over ? " is-over" : ""}`}
     onDragOver={(event) => { event.preventDefault(); setOver(true); }} onDragLeave={() => setOver(false)}
     onDrop={(event) => { event.preventDefault(); setOver(false); upload(event.dataTransfer.files); }}>
-    {withNote && <label>What should we do to these photos? (optional)
-      <textarea rows="2" maxLength="1000" value={note} disabled={busy} onChange={(event) => setNote(event.target.value)} placeholder="For example: brighten the faces and crop out the exit sign." />
-      <small>This goes with every photo in the batch. You can change it for each photo afterwards.</small></label>}
     <div className="photo-uploader-row">
       <label className={`store-button photo-pick${busy ? " is-busy" : ""}`}>{busy ? `Uploading ${progress.done + 1} of ${progress.total}…` : "Choose photos"}
         <input ref={input} type="file" multiple accept="image/jpeg,image/png,image/webp" disabled={busy} onChange={(event) => upload(event.target.files)} /></label>

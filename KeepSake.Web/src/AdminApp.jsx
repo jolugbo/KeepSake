@@ -477,7 +477,7 @@ function EventGuestToolsModal({ event, api, onClose }) {
 
   const loadPhotos = useCallback(async () => {
     try {
-      setPhotos(await api(`/api/v1/photos/events/${event.id}`));
+      setPhotos((await api(`/api/v1/photos/events/${event.id}`)).photos);
       setError("");
     } catch (requestError) { setError(requestError.message); }
   }, [api, event.id]);

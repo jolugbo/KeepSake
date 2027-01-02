@@ -1,10 +1,13 @@
-import { apiRequest } from "./session.js";
+import { apiRequest, saveFile } from "./session.js";
 
 const PREVIEW_SIDE = 640;
 const PRINT_DPI = 300;
 
 export const photoPath = (photo, version) => `/api/v1/photos/${photo.id}/file?version=${version}`;
 export const photoBlob = (photo, version) => apiRequest(photoPath(photo, version), { blob: true });
+
+export const downloadPhoto = async (photo, version) => saveFile(await photoBlob(photo, version),
+  version === "edited" ? photo.fileName.replace(/(\.\w+)?$/, "-edited$1") : photo.fileName);
 
 /** Under 1200 × 1800 pixels a photo cannot fill even a 10 × 15 cm print at 300 dpi. */
 export const isSmall = ({ width, height }) =>

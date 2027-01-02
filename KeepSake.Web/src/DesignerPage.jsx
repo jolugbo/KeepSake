@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Profile } from "./AccountPage.jsx";
 import PhotoImage from "./PhotoImage.jsx";
 import { PhotoState } from "./PhotoLibrary.jsx";
+import WordDocuments from "./WordDocuments.jsx";
 import ProofFile from "./ProofFile.jsx";
 import { MARGIN_TEXT, PRINT_SPEC, TRIM_TEXT } from "./print-spec.js";
 import { Shell } from "./Storefront.jsx";
@@ -63,6 +64,7 @@ function Job({ job, done, onChange }) {
     {open && <>
       {job.waitingForContent && <p className="account-note">The customer is still sending photos and text. We will email you when they say they are done.</p>}
       {job.contentText && <details><summary>Text from the customer</summary><p className="account-note">{job.contentText}</p></details>}
+      <WordDocuments documents={job.documents} />
       {job.photos.length > 0 ? <><div className="account-card-head"><h3>Photos ({job.photos.length}{toEdit ? `, ${toEdit} to edit` : ""})</h3><a className="account-button" href={`/photo-studio/${job.id}`}>Open photo studio</a></div>
         <div className="photo-strip">{job.photos.slice(0, 12).map((photo) => <a key={photo.id} href={`/photo-studio/${job.id}?photo=${photo.id}`} aria-label={`Edit ${photo.fileName}`}><PhotoImage photo={photo} version={photo.editedAt ? "edited-preview" : "preview"} alt="" /><PhotoState photo={photo} /></a>)}</div></>
         : <p className="account-muted">The customer has not uploaded photos for this order yet.</p>}

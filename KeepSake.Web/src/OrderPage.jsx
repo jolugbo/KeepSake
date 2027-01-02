@@ -90,6 +90,9 @@ function Order({ order, canSignIn, token, onChange }) {
     window.location.assign(`/travel-books/${id}${token ? `?token=${encodeURIComponent(token)}` : `?order=${order.id}`}`);
   });
   const paid = order.payments.filter((payment) => payment.status === "Successful");
+  // Photos can be added and edited before anything is paid. Copies of an event's keepsake need none.
+  const early = order.action === "payDeposit" && (order.needsContent || order.hasTravelBook);
+  useEffect(() => { if (window.location.hash === "#photos") document.getElementById("photos")?.scrollIntoView(); }, []);
   const reviewItems = order.items.filter((item) => item.proofs.length > 0);
 
   return <main className="store-content account-page order-page">
@@ -111,6 +114,10 @@ function Order({ order, canSignIn, token, onChange }) {
       {order.action === "reviewProof" && (order.signedIn ? <a className="store-button" href="#proofs">Go to your proof</a> : <SignInToReview order={order} canSignIn={canSignIn} />)}
       {order.action === "sendContent" && <Content order={order} onChange={onChange} />}
     </section>
+
+    {early && <section className="account-card" id="photos"><div><h2>Add and edit your photos</h2>
+      <p className="account-muted">You can do this now, before you pay. Everything is saved with your order. We start work, and you can download edited photos, once the deposit is paid.</p></div>
+      <Content order={order} onChange={onChange} /></section>}
 
     {order.signedIn && reviewItems.length > 0 && <div id="proofs">{reviewItems.map((item) => <Proofs key={item.id} item={item} canDecide={designing} onChange={onChange} />)}</div>}
 
@@ -191,7 +198,7 @@ function Content({ order, onChange }) {
     <h3>Photos</h3>
     {events.length > 0 && <label>Use the photo library of this event<select value={order.eventId || ""} disabled={state.busy} onChange={(event) => run(() => save("event", { eventId: event.target.value || null }), event.target.value ? "Your designer can now use this event’s photos." : "The event’s photos are no longer shared with this order.")}>
       <option value="">No event</option>{events.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>}
-    <PhotoLibrary key={order.eventId || "none"} scope="orders" id={order.id} />
+    <PhotoLibrary key={order.eventId || "none"} scope="orders" id={order.id} paid={order.depositPaid} />
     {!order.signedIn && order.eventId && <p className="account-muted">Your event’s photo library is used as well. Sign in to see it.</p>}
     {order.needsContent && <form onSubmit={(event) => { event.preventDefault(); run(() => save("content", { text }), "Your text is saved."); }}>
       <h3>Text</h3>

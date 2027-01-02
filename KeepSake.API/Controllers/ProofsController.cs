@@ -41,7 +41,12 @@ public sealed class ProofsController(
         var deadlines = await db.Events.AsNoTracking().Where(item => eventIds.Contains(item.Id) && item.ProofDeadline != null)
             .ToDictionaryAsync(item => item.Id, item => item.ProofDeadline, cancellationToken);
         var photos = new Dictionary<Guid, List<Photo>>();
-        foreach (var order in orders) photos[order.Id] = await library.ForOrderAsync(order, cancellationToken);
+        var documents = new Dictionary<Guid, List<PhotoDocument>>();
+        foreach (var order in orders)
+        {
+            photos[order.Id] = await library.ForOrderAsync(order, cancellationToken);
+            documents[order.Id] = await library.DocumentsForOrderAsync(order, cancellationToken);
+        }
         return Ok(orders.Select(order => new
         {
             order.Id,
@@ -62,7 +67,8 @@ public sealed class ProofsController(
                 proofs = OrderFlow.ProofsFor(order, item).Select(ToResponse)
             }),
             order.ContentText,
-            photos = photos[order.Id].Select(PhotoLibrary.ToResponse)
+            photos = photos[order.Id].Select(PhotoLibrary.ToResponse),
+            documents = documents[order.Id].Select(PhotoLibrary.ToResponse)
         }));
     }
 

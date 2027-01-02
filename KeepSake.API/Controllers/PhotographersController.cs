@@ -127,6 +127,7 @@ public sealed class PhotographersController(
         var item = eventId is null ? null : await db.Events.AsNoTracking().FirstAsync(x => x.Id == eventId, token);
         var order = orderId is null ? null : await db.Orders.AsNoTracking().FirstAsync(x => x.Id == orderId, token);
         if (!IsOpen(item, order)) return Conflict("This event or order is closed.");
+        if (order?.Status == OrderStatus.WaitingForDeposit) return Conflict("You can invite a photographer once the deposit is paid.");
         // Each invitation can send an email to an address the customer types, so the number is limited.
         var since = DateTime.UtcNow.AddDays(-1);
         if (await db.PhotographerInvites.CountAsync(x => x.EventId == eventId && x.OrderId == orderId && x.CreatedAt > since, token) >= MaxLinksPerDay)
