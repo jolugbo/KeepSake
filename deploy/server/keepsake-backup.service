@@ -1,0 +1,7 @@
+[Unit]
+Description=Back up the DearMemory database and uploaded files
+After=network-online.target postgresql.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/keepsake-backup

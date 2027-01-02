@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+# Installs a release sent on standard input: a .tar.gz with app/ (the published API) and web/ (the built website).
+# If the new version does not start, the previous one is put back.
+set -euo pipefail
+umask 022
+base=/opt/keepsake
+exec 9>/run/keepsake-release.lock
+flock -n 9 || { echo "Another release is running."; exit 1; }
+
+rm -rf "$base/incoming"
+mkdir "$base/incoming"
+tar -xz --no-same-owner --no-same-permissions -C "$base/incoming"
+[[ -f "$base/incoming/app/KeepSake.API.dll" && -f "$base/incoming/web/index.html" ]] || { echo "This is not a DearMemory release. Nothing was changed."; exit 1; }
+ln -sfn /var/lib/keepsake/logs "$base/incoming/app/Logs"
+
+healthy() {
+  for _ in $(seq 45); do
+    curl -fsS -m 3 -o /dev/null http://127.0.0.1:5057/health 2>/dev/null && return 0
+    sleep 2
+  done
+  return 1
+}
+
+backup="$(/usr/local/sbin/keepsake-backup --database-only)"
+echo "Database saved first: $backup"
+systemctl stop keepsake-api
+rm -rf "$base/previous"
+mkdir "$base/previous"
+for part in app web; do
+  if [[ -d "$base/$part" ]]; then mv "$base/$part" "$base/previous/$part"; fi
+  mv "$base/incoming/$part" "$base/$part"
+done
+rmdir "$base/incoming"
+systemctl start keepsake-api
+if healthy; then echo "The new version is running."; exit 0; fi
+
+echo "The new version did not start. Its last messages:"
+journalctl -u keepsake-api -n 40 --no-pager || true
+[[ -d "$base/previous/app" ]] || { echo "There is no earlier version to put back."; exit 1; }
+systemctl stop keepsake-api
+for part in app web; do
+  rm -rf "${base:?}/$part"
+  mv "$base/previous/$part" "$base/$part"
+done
+systemctl start keepsake-api
+if healthy; then echo "The previous version is running again."; else echo "The previous version did not start either."; fi
+echo "If the failed version changed the database, restore it with: sudo keepsake-restore $backup"
+exit 1

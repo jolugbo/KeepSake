@@ -1,0 +1,30 @@
+[Unit]
+Description=DearMemory API
+After=network-online.target postgresql.service
+Wants=network-online.target
+ConditionPathExists=/opt/keepsake/app/KeepSake.API.dll
+
+[Service]
+User=keepsake
+# Keep this path the same for every release: ASP.NET ties emailed account links to it.
+WorkingDirectory=/opt/keepsake/app
+ExecStart=/usr/bin/dotnet /opt/keepsake/app/KeepSake.API.dll
+EnvironmentFile=/etc/keepsake/keepsake.env
+Environment=ASPNETCORE_ENVIRONMENT=Production
+Environment=ASPNETCORE_URLS=http://127.0.0.1:5057
+# Caddy passes on the visitor's address. Without this every visitor shares one rate limit.
+Environment=ASPNETCORE_FORWARDEDHEADERS_ENABLED=true
+Environment=PhotoStorage__Path=/var/lib/keepsake/event-photos
+Environment=PrivatePhotoStorage__Path=/var/lib/keepsake/photos
+Environment=ProofStorage__Path=/var/lib/keepsake/proofs
+Environment=DOTNET_CLI_TELEMETRY_OPTOUT=1
+Restart=always
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/keepsake
+
+[Install]
+WantedBy=multi-user.target

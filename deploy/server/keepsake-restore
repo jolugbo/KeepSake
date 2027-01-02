@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# Replaces the live database with a backup. Usage: sudo keepsake-restore /var/backups/keepsake/FILE.dump
+set -euo pipefail
+file="${1:-}"
+[[ -f "$file" ]] || { echo "Usage: sudo keepsake-restore /var/backups/keepsake/FILE.dump"; ls -1 /var/backups/keepsake; exit 1; }
+pg_restore --list "$file" >/dev/null
+read -rp "This replaces everything in the live database with $(basename "$file"). Type RESTORE to go on: " answer
+[[ "$answer" == RESTORE ]] || { echo "Nothing was changed."; exit 1; }
+systemctl stop keepsake-api
+echo "The database as it was: $(/usr/local/sbin/keepsake-backup --database-only)"
+runuser -u postgres -- psql -v ON_ERROR_STOP=1 -q -c "DROP DATABASE IF EXISTS keepsake WITH (FORCE)" -c "CREATE DATABASE keepsake OWNER keepsake"
+runuser -u postgres -- pg_restore --exit-on-error --dbname=keepsake < "$file"
+systemctl start keepsake-api
+echo "Restored. The API is starting."
